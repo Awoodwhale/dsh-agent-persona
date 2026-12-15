@@ -4,6 +4,40 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-15
+
+### Fixed
+
+- **「聊天模式」这类独占提示词的 Agent 预设现在能收到人设。** DSH 0.3 把 `complete: true` 的 section
+  在 `system-prompt/assemble` 瀑布之后恢复成唯一提示词，并**用它重建写入会话的 `system/message`**。旧做法
+  在 `assemble()` 返回后把人设折进 section 列表，页面上看得到、实际请求里没有。现在改为包装
+  `systemPrompt.section()`：凡是以 `complete: true` 注册的 section，都在其文本提供者里折入人设，因此
+  渲染、admission 与请求三处一致。`append` 保留预设原话再接人设，`replace` 整段替换。
+- 人设解析同时接受组装上下文的 `agent` 与 `session`：0.3 的 section 提供者拿到的是
+  `{ session, scope, signal }`，只有 `session` 时也能定位会话 id 与工作目录。
+- 保存后的自动刷新改用 0.3 `assemble()` 返回的 `systemUpdates()` 计算增量，不再依赖已移除的
+  `tools.resolve()` 与内部 `systemPrompt.project()`（0.2.x 上仍回退到后者）。
+
+### Changed
+
+- **适配 DSH `0.3.0-rc.2`。** `engines.dsh` 从 `<0.3.0` 放宽到 `>=0.2.0-rc.2 <0.4.0`，
+  `dsh.compatibility.dshReleases` 增加 `0.3.0-rc.2`，peer 依赖范围同步放宽；`react` 现在同时接受
+  18.3 与 19（0.3 的 Web/桌面端运行 React 19）。
+
+### Verified
+
+- 在本机 DSH `0.3.0-rc.2` 的隔离 profile 里实测：`chat` 预设会话的 `system/message` 正文为
+  「预设人设 + 本插件人设」，`standard` 预设会话仍是独立的 `agent-persona` section，`replace` 模式下
+  独占提示词被整段替换；`agentPersona/*` 远程方法经 `/api` 调用全部成功（`listPersonas`、`sessionPrompt`、
+  `listTargets`、`listModels`）。
+- `npm test` 472 + 204 + 生成产物漂移校验通过；`npm run typecheck` 通过。
+
+### Compatibility
+
+- 0.3.0 的 Gateway 在派发前校验服务实例上的 `typertRemote` binding，本插件继续通过
+  `TypertRemoteService` 构造，未改成普通对象。
+- 自动刷新仍依赖维护轮次与 turn boundary 投影；升级宿主后需复测保存、日志恢复与后续正常对话。
+
 ## [0.2.4] - 2026-11-17
 
 ### Fixed

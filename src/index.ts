@@ -930,11 +930,13 @@ export const resolvePersona = (personas, subject) => {
   return { persona: undefined, reason: 'none', matchedBy: [], specificity: -1 }
 }
 
-const headerOf = (agent) => agent?.session?.header ?? agent?.session ?? {}
+// DSH 0.3 hands an assembly its `session` beside the `agent`, and its prompt section providers may see only
+// one of the two. Both carry the same identity and cwd, so either is enough to resolve a persona.
+const headerOf = (subject) => subject?.session?.header ?? subject?.header ?? subject?.session ?? {}
 
-export const subjectOf = (agent) => {
-  const header = headerOf(agent)
-  const id = typeof header?.id === 'string' && header.id !== '' ? header.id : agent?.id
+export const subjectOf = (subject) => {
+  const header = headerOf(subject)
+  const id = typeof header?.id === 'string' && header.id !== '' ? header.id : subject?.id
   const cwd = typeof header?.cwd === 'string' && header.cwd !== '' ? resolve(header.cwd) : undefined
   return { cwd, sessionId: typeof id === 'string' ? id : undefined }
 }
@@ -1229,71 +1231,77 @@ export const applyPersonaMode = (assembly, { mode, deploymentPrefix }) => {
 }
 
 /**
- * Fold a persona into a prompt that one `complete: true` section owns.
+ * Fold a persona into a `complete: true` prompt at the section, not the assembly.
  *
- * An agent preset may declare its own persona with `complete: true`; the registry then hands back that single
- * section as the whole system prompt, and it does so *after* the `system-prompt/assemble` waterfall — so no
- * listener can add a section of its own, and this plugin's section is discarded before it ever renders. The
- * only place a persona can still live is inside that section.
- * @param assembly - an assembled prompt.
- * @param persona - `{ text, mode }` of the persona that claims this assembly, or `undefined`.
- * @returns the assembly with the persona folded in, or the input when nothing applies.
+ * DSH 0.3 allows only one effective complete section and restores it after the presentation waterfall, so a
+ * listener cannot add to it. The section's *text* is the one place still available: wrapping the provider means
+ * the persona is part of the complete prompt before assembly renders it, which also keeps the admitted
+ * `system/message` (built from those rendered sections) in step with what the model receives. DSH 0.3 rebuilds
+ * that message from the pre-fold assembly, so folding the finished assembly alone would leave the persona out of
+ * the request while the preview showed it.
+ * @param section - one `PromptSection` registration, possibly `complete: true`.
+ * @param readPersona - resolves `{ text, mode }` for one assembly context, or `undefined`.
+ * @returns the section to register; the input when it is not a complete section.
  */
-export const applyCompletePersona = (assembly, persona) => {
-  const text = typeof persona?.text === 'string' ? persona.text.trim() : ''
-  if (text === '') return assembly
-  const sections = assembly?.sections
-  if (!Array.isArray(sections) || sections.length !== 1) return assembly
-  const [only] = sections
-  // Our own section surviving means this is a normal prompt: the waterfall already placed the persona, and
-  // folding it in again would print it twice.
-  if (only?.name === SECTION_NAME) return assembly
-  const current = typeof only?.text === 'string' ? only.text : ''
-  // `replace` takes the prompt over, which is the honest reading of "replace" when the preset owns every word;
-  // `append` keeps that prompt and puts the persona right after it, where section order 1 would have been.
-  // Trailing whitespace is dropped first so a complete prompt ending in a newline does not gain a blank line.
-  const body = current.trimEnd()
-  const next = persona.mode === 'replace' ? text : body === '' ? text : `${body}\n\n${text}`
-  return next === current ? assembly : { ...assembly, sections: [{ ...only, text: next }] }
+export const foldPersonaIntoCompleteSection = (section, readPersona) => {
+  if (section?.complete !== true) return section
+  const base = section.text
+  return {
+    ...section,
+    text: (context) => {
+      const original = typeof base === 'function' ? base(context) : base
+      const current = typeof original === 'string' ? original : ''
+      // Resolving a persona reads the store, which a broken file or a half-written save can make throw. A
+      // failing resolver must cost the persona, never the whole system prompt.
+      let persona
+      try {
+        persona = readPersona(context)
+      } catch {
+        return current
+      }
+      const text = typeof persona?.text === 'string' ? persona.text.trim() : ''
+      if (text === '') return current
+      // `replace` takes the prompt over; `append` keeps the preset's words and puts the persona after them.
+      if (persona.mode === 'replace') return text
+      const body = current.trimEnd()
+      return body === '' ? text : `${body}\n\n${text}`
+    },
+  }
 }
 
 /**
- * Reach the prompts a `complete: true` section owns.
+ * Make every `complete: true` section registered later carry the persona.
  *
- * `assemble()` is wrapped instead of listening to the waterfall because the registry collapses the section
- * list *after* dispatching it: the waterfall's sections are overwritten by the complete one. Disposal restores
- * the original method, so unloading the plugin leaves no trace.
+ * Agent presets register their own prompt row when their Agent starts, which is after this plugin loads, so
+ * wrapping `section()` here sees them. A registration that is not complete, and every call made after this
+ * plugin unloads, passes through unchanged.
  * @param systemPrompt - the prompt registry service.
  * @param readPersona - resolves `{ text, mode }` for one assembly context, or `undefined`.
  * @param warn - diagnostic sink.
- * @returns the disposer that restores `assemble`.
+ * @returns the disposer that restores `section`.
  */
-export const bridgeCompletePrompt = (systemPrompt, readPersona, warn = () => {}) => {
-  const original = systemPrompt?.assemble
+export const bridgeCompleteSections = (systemPrompt, readPersona, warn = () => {}) => {
+  const original = systemPrompt?.section
   if (typeof original !== 'function') return () => {}
-  // The wrapper is disposable state, not a permanent tombstone: after the plugin unloads it must stop folding
-  // even when another plugin has wrapped `assemble` on top of it and the original method cannot be restored.
   let active = true
-  const patched = async (context) => {
-    const assembly = await original.call(systemPrompt, context)
-    if (!active) return assembly
+  const patched = function (section) {
+    if (!active || section?.complete !== true) return original.call(this, section)
     try {
-      return applyCompletePersona(assembly, readPersona(context))
+      return original.call(this, foldPersonaIntoCompleteSection(section, readPersona))
     } catch (error) {
-      warn('could not fold the persona into a complete system prompt', error)
-      return assembly
+      warn('could not fold the persona into a complete prompt section', error)
+      return original.call(this, section)
     }
   }
   try {
-    systemPrompt.assemble = patched
+    systemPrompt.section = patched
   } catch (error) {
-    // A host that freezes or seals the service must only cost this feature, never the whole plugin.
-    warn('could not wrap assemble(); personas will not reach a complete prompt', error)
+    warn('could not wrap section(); a complete preset prompt will not carry the persona', error)
     return () => {}
   }
   return () => {
     active = false
-    if (systemPrompt.assemble === patched) systemPrompt.assemble = original
+    if (systemPrompt.section === patched) systemPrompt.section = original
   }
 }
 
@@ -1332,18 +1340,18 @@ export const renderPromptForRefresh = (assembly) => {
 
 /**
  * 在互斥 maintenance 中记录完整的提示词维护轮次，不写用户消息或调用模型。
- * DSH 0.2.2-rc.1 未公开刷新 API，依赖内部 projection 和 maintenance.lastTurn；升级宿主需复测。
+ * DSH 0.3.0 起由 `assemble()` 返回的 `systemUpdates()` 给出要写入的 system 消息，不再依赖内部 projection；
+ * 0.2.x 的 `projection.project()` 仍作为回退，供旧宿主使用。
  */
 export const refreshAgentPrompt = async (ctx, agent) => {
   const scopedContext = agent?.ctx ?? ctx
   const systemPrompt = scopedContext.get?.('systemPrompt') ?? scopedContext.systemPrompt
-  const tools = scopedContext.get?.('tools') ?? scopedContext.tools
   const projection = agent?.systemPrompt
   const session = agent?.session
   const selection = agent?.model?.current?.()
   if (typeof agent?.runMaintenance !== 'function') throw new Error(`session "${agent?.id ?? ''}" 不支持 prompt maintenance 刷新`)
-  if (typeof systemPrompt?.assemble !== 'function' || typeof tools?.resolve !== 'function') throw new Error(`session "${agent?.id ?? ''}" 缺少 prompt 刷新所需的 DSH 服务`)
-  if (typeof projection?.project !== 'function' || typeof session?.append !== 'function') throw new Error(`session "${agent?.id ?? ''}" 缺少 prompt projection 能力`)
+  if (typeof systemPrompt?.assemble !== 'function') throw new Error(`session "${agent?.id ?? ''}" 缺少 prompt 刷新所需的 DSH 服务`)
+  if (typeof session?.append !== 'function') throw new Error(`session "${agent?.id ?? ''}" 缺少会话写入能力`)
   if (selection === undefined) throw new Error(`session "${agent?.id ?? ''}" 没有可用的 provider/model`)
 
   const agents = ctx.get?.('agents') ?? ctx.agents
@@ -1361,46 +1369,47 @@ export const refreshAgentPrompt = async (ctx, agent) => {
       || boundary.openTurnStartSeq !== null) {
       throw new Error(`session "${agent.id}" 不支持安全的提示词维护轮次`)
     }
-    const toolSet = await tools.resolve({ agent, modelSelection: selection, signal })
-    try {
-      const assembly = await systemPrompt.assemble({
-        agent,
-        scope: agent,
-        signal,
-        modelSelection: selection,
-        toolSet,
-      })
-      signal.throwIfAborted()
-      const renderedPrompt = renderPromptForRefresh(assembly)
-      const commits = projection.project(renderedPrompt, { inHistory: false, startsSeries: true })
-      if (commits.length > 0) {
-        const turn = boundary.lastTurn + 1
-        session.append('turn/start', { turn })
-        // runMaintenance 的 finally 会用这个对象恢复 idle；同步计数以免下一次对话重复 turn。
-        maintenance.lastTurn = turn
-        let stepStarted = false
-        let reason = { kind: 'completed' }
+    const assembly = await systemPrompt.assemble({
+      agent,
+      session,
+      scope: agent,
+      signal,
+      modelSelection: selection,
+    })
+    signal.throwIfAborted()
+    const renderedPrompt = renderPromptForRefresh(assembly)
+    // 0.3.0 的 assemble() 直接把「相对已提交 system 状态的增量」算好；0.2.x 只有 projection。
+    const commits = typeof assembly?.systemUpdates === 'function'
+      ? assembly.systemUpdates(false)
+      : typeof projection?.project === 'function'
+        ? projection.project(renderedPrompt, { inHistory: false, startsSeries: true })
+        : undefined
+    if (commits === undefined) throw new Error(`session "${agent.id}" 缺少 prompt projection 能力`)
+    if (commits.length > 0) {
+      const turn = boundary.lastTurn + 1
+      session.append('turn/start', { turn })
+      // runMaintenance 的 finally 会用这个对象恢复 idle；同步计数以免下一次对话重复 turn。
+      maintenance.lastTurn = turn
+      let stepStarted = false
+      let reason = { kind: 'completed' }
+      try {
+        session.append('step/start', { turn, step: 1 })
+        stepStarted = true
+        for (const { message, intent } of commits) session.append('system/message', { turn, step: 1, message }, intent)
+      } catch (error) {
+        reason = { kind: 'error', error: { message: error instanceof Error ? error.message : String(error), code: 'UNKNOWN' } }
+        throw error
+      } finally {
         try {
-          session.append('step/start', { turn, step: 1 })
-          stepStarted = true
-          for (const { message, intent } of commits) session.append('system/message', { turn, step: 1, message }, intent)
-        } catch (error) {
-          reason = { kind: 'error', error: { message: error instanceof Error ? error.message : String(error), code: 'UNKNOWN' } }
-          throw error
+          if (stepStarted) session.append('step/end', { turn, step: 1 })
         } finally {
-          try {
-            if (stepStarted) session.append('step/end', { turn, step: 1 })
-          } finally {
-            session.append('turn/end', { turn, reason })
-          }
+          session.append('turn/end', { turn, reason })
         }
       }
-      // append 只提交内存事件，必须等待持久化成功才能报告同步完成。
-      await sessions.flush(session)
-      return { changed: commits.length > 0, prompt: renderedPrompt }
-    } finally {
-      toolSet?.dispose?.()
     }
+    // append 只提交内存事件，必须等待持久化成功才能报告同步完成。
+    await sessions.flush(session)
+    return { changed: commits.length > 0, prompt: renderedPrompt }
   })
 }
 
@@ -2101,7 +2110,7 @@ export function apply(ctx, config = {}) {
       // Waterfall rule: every listener calls next() and wraps its result. Skipping it
       // would veto the whole downstream chain, which is not what a persona does.
       const downstream = await next()
-      const persona = personaForAssembly(context?.agent)
+      const persona = personaForAssembly(context?.agent ?? context?.session)
       if (persona === undefined || persona.mode !== 'replace') return downstream
       const own = deploymentPrefix()
       if (own === undefined && !replaceGuardWarned) {
@@ -2121,7 +2130,7 @@ export function apply(ctx, config = {}) {
       name: SECTION_NAME,
       order,
       text: (assembly) => {
-        const persona = personaForAssembly(assembly?.agent)
+        const persona = personaForAssembly(assembly?.agent ?? assembly?.session)
         return persona === undefined || persona.text.trim() === '' ? '' : sanitizePersona(persona.text, warn).trim()
       },
     }), 'agent-persona.section')
@@ -2131,10 +2140,12 @@ export function apply(ctx, config = {}) {
   }
 
   // A preset that owns the whole prompt (`complete: true`) never renders our section, so the persona has to be
-  // folded into the section that preset does own. Registered through the effect, so unloading restores
-  // `assemble` instead of leaving a wrapper behind.
-  ctx.effect(() => bridgeCompletePrompt(ctx.systemPrompt, (context) => {
-    const persona = personaForAssembly(context?.agent)
+  // folded into the section that preset does own. DSH 0.3 restores that section after the presentation
+  // waterfall and rebuilds the admitted system message from it, so folding the finished assembly would leave
+  // the persona out of the request; folding the registered section reaches both. Registered through the effect,
+  // so unloading restores `section` instead of leaving a wrapper behind.
+  ctx.effect(() => bridgeCompleteSections(ctx.systemPrompt, (context) => {
+    const persona = personaForAssembly(context?.agent ?? context?.session)
     if (persona === undefined || persona.text.trim() === '') return undefined
     return { text: sanitizePersona(persona.text, warn), mode: persona.mode }
   }, warn), 'agent-persona.complete-bridge')
