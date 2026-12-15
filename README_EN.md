@@ -19,14 +19,16 @@ This plugin writes a persona as **a section of the system prompt** (section name
 Requires DSH `0.2.0-rc.2` or newer; this release is tested on `0.3.0-rc.2` (full list below). Install it into the profile you use, either from a plugin market such as dshmarket or from the CLI:
 
 ```bash
-dsh plugin --profile web add dsh-agent-persona@latest
+dsh plugin --profile web add dsh-agent-persona@0.3.0
 ```
 
-Then **restart `dsh web` once**. Profile bundles are read at startup, and the plugin registers itself from there. If a service manager runs the host, restart that service instead (for example `sudo systemctl restart <your-unit>`); don't kill the process and start `dsh web` by hand.
+Replace the version with the one you want. **Do not write `@latest`**: when the profile enables pnpm's `minimumReleaseAge` supply-chain policy, a just-published version is skipped and `@latest` installs the previous release (observed: `add dsh-agent-persona@latest` installed `0.2.4`, while `@0.3.0` added it to `minimumReleaseAgeExclude` and installed it). When unsure of the current version, read it first: `npm view dsh-agent-persona@latest version`.
 
-After the restart the settings sidebar has an **Agent 人设** page, and `~/.dsh/dsh-agent-persona/state.json` contains a load heartbeat saying which file was loaded, where personas are stored, and how many there are.
+The newly installed row mounts into the running host. After an upgrade, if the version beside the settings title did not change, toggle the row's enable switch once under **Plugins → dsh-agent-persona** (that recomposes the profile) or **restart `dsh web` once**. If a service manager runs the host, restart that service instead (for example `sudo systemctl restart <your-unit>`); don't kill the process and start `dsh web` by hand.
 
-Upgrade or remove with `dsh plugin --profile web update|remove dsh-agent-persona`, then restart again. Your persona file is not deleted or overwritten. There are also local install scripts: `bash scripts/install.sh` on Unix, `scripts/install.ps1` on Windows. They default to the stable package selected by npm's `latest` tag, so future releases require no script edits. Explicit versions and local checkout paths remain supported.
+The settings sidebar then has an **Agent 人设** page, and `~/.dsh/dsh-agent-persona/state.json` contains a load heartbeat saying which file and version were loaded, where personas are stored, and how many there are.
+
+Upgrade with an exact version: `dsh plugin --profile web add dsh-agent-persona@<version>`; remove with `dsh plugin --profile web remove dsh-agent-persona`. Your persona file is not deleted or overwritten. There are also local install scripts: `bash scripts/install.sh` on Unix, `scripts/install.ps1` on Windows. They resolve the current `latest` version with `npm view` and pass that exact version to pnpm, which avoids the trap above. Explicit versions and local checkout paths remain supported.
 
 ## Three-minute setup
 

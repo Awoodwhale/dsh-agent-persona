@@ -19,12 +19,16 @@
 要求 DSH `0.2.0-rc.2` 及以上；当前版本在 `0.3.0-rc.2` 上实测通过（完整兼容列表见下文）。先在插件市场（如 dshmarket）或命令行装进你要用的 profile：
 
 ```bash
-dsh plugin --profile web add dsh-agent-persona@latest
+dsh plugin --profile web add dsh-agent-persona@0.3.0
 ```
 
-装完**重启一次 `dsh web`**。profile 的 bundles 只在启动时读取，插件行就是从这里挂进去的。如果宿主由 systemd 之类的服务托管，用 `sudo systemctl restart <你的服务名>` 重启，别自己 kill 掉进程再手起。重启后设置左栏会多出 **Agent 人设**；`~/.dsh/dsh-agent-persona/state.json` 里也有加载心跳，写明了加载的文件、人设存哪、一共几条。
+装完设置左栏会多出 **Agent 人设**；`~/.dsh/dsh-agent-persona/state.json` 里也有加载心跳，写明了加载的文件、版本、人设存哪、一共几条。
 
-升级、卸载同样是 `dsh plugin --profile web update|remove dsh-agent-persona`，重启一次后生效。人设文件不会跟着删，也不会被覆盖。仓库里另有本地安装脚本：`bash scripts/install.sh`（Windows 用 `scripts/install.ps1`），默认安装 npm `latest` 指向的稳定版，之后发布新版本无需修改脚本；也可显式传入版本或本地源码路径。
+命令里的版本号换成你要的版本即可。**不要写 `@latest`**：profile 的 pnpm 启用了供应环节年龄限制（`minimumReleaseAge`）时，刚刚发布的版本会被跳过，`@latest` 装到上一版（实测：`add dsh-agent-persona@latest` 装到 `0.2.4`，写明 `@0.3.0` 才会把它加进 `minimumReleaseAgeExclude` 并装上）。拿不准最新版本号时先查：`npm view dsh-agent-persona@latest version`。
+
+新装的行会被运行中的宿主直接挂上；升级后如果设置页标题旁的版本号没变，在 **插件 → dsh-agent-persona** 里把该行的启用开关点一次（会触发一次 profile 重组合），或**重启一次 `dsh web`**。宿主由 systemd 之类的服务托管时，用 `sudo systemctl restart <你的服务名>` 重启，别自己 kill 掉进程再手起。
+
+升级给确切版本：`dsh plugin --profile web add dsh-agent-persona@<版本号>`；卸载：`dsh plugin --profile web remove dsh-agent-persona`。人设文件不会跟着删，也不会被覆盖。仓库里另有本地安装脚本：`bash scripts/install.sh`（Windows 用 `scripts/install.ps1`），脚本会先用 `npm view` 解析出 `latest` 的实际版本号再传给 pnpm，避开上面那个坑；也可显式传入版本或本地源码路径。
 
 ## 三分钟上手
 
