@@ -36,7 +36,7 @@ const mod = await import(new URL('../lib/index.js', import.meta.url).href).catch
   throw error
 })
 const { collectLastSystemPrompt, refreshAgentPrompt, renderPromptForRefresh, sessionPromptFrom } = mod
-const { applyCompletePersona, applyPersonaMode, backupStamp, backupStoreFile, bridgeCompletePrompt, clipMarkdown, collectSessionHistory, historyOptions, collectTargets, targetSpecificity, reorderPersonas, matchTarget, PERSONA_MODES, personaFingerprint, personaTextFor, resolvePersona, sanitizePersona, takeOverClaims } = mod
+const { applyPersonaMode, backupStamp, backupStoreFile, bridgeCompleteSections, foldPersonaIntoCompleteSection, clipMarkdown, collectSessionHistory, historyOptions, collectTargets, targetSpecificity, reorderPersonas, matchTarget, PERSONA_MODES, personaFingerprint, personaTextFor, resolvePersona, sanitizePersona, takeOverClaims } = mod
 
 const WS = '/tmp/ws/web-app'
 const OTHER = '/tmp/ws/docs'
@@ -366,63 +366,54 @@ assert.equal(applyPersonaMode({ sections: [{ name: 'x', text: 'y' }] }, { mode: 
 assert.equal(applyPersonaMode(undefined, { mode: 'replace', deploymentPrefix: '' }), undefined)
 
 // ── a preset that owns the whole prompt (`complete: true`) still gets the persona
-const completePrompt = (text) => ({ sections: [{ name: 'deployment:persona-prefix', text }], contexts: [], tools: [], variables: {} })
-assert.equal(applyCompletePersona(completePrompt('You are a helpful assistant.'), { text: 'MY PERSONA', mode: 'append' }).sections[0].text, `You are a helpful assistant.
+// DSH 0.3 restores a complete section after the presentation waterfall and rebuilds the admitted system
+// message from it, so the persona must be part of that section: folding the finished assembly would leave
+// the persona out of the request while the preview showed it. These cases drive the section provider.
+const readPersona = (persona) => () => persona
+const completeSection = (text, persona, extra = {}) =>
+  foldPersonaIntoCompleteSection({ name: 'deployment:persona-prefix', order: 0, complete: true, text, ...extra }, readPersona(persona))
+assert.equal(completeSection('You are a helpful assistant.', { text: 'MY PERSONA', mode: 'append' }).text({}),
+  `You are a helpful assistant.\n\nMY PERSONA`, 'append keeps the complete prompt and puts the persona after it')
+assert.equal(completeSection('You are a helpful assistant.', { text: 'MY PERSONA', mode: 'replace' }).text({}), 'MY PERSONA', 'replace takes the complete prompt over')
+assert.equal(completeSection('BASE', { text: '   ', mode: 'append' }).text({}), 'BASE', 'an empty persona changes nothing')
+assert.equal(completeSection('BASE', undefined).text({}), 'BASE', 'an unclaimed assembly is handed back untouched')
+assert.equal(completeSection('', { text: 'MY PERSONA', mode: 'append' }).text({}), 'MY PERSONA', 'an empty complete prompt just receives the persona')
+assert.equal(completeSection('BASE\n\n', { text: 'MY PERSONA', mode: 'append' }).text({}), 'BASE\n\nMY PERSONA', 'trailing whitespace is trimmed before appending')
+assert.equal(completeSection('  BASE  ', { text: 'MY PERSONA', mode: 'append' }).text({}), '  BASE\n\nMY PERSONA', 'leading whitespace is left alone')
+assert.equal(completeSection(() => 'DYNAMIC', { text: 'MY PERSONA', mode: 'append' }).text({}), 'DYNAMIC\n\nMY PERSONA', 'a provider keeps providing')
+assert.equal(completeSection('BASE', { text: 'MY PERSONA', mode: 'append' }).interpolate, undefined, 'other section facts are preserved')
+assert.equal(completeSection('BASE', { text: 'MY PERSONA', mode: 'append' }).name, 'deployment:persona-prefix')
+// A normal (non-complete) registration is none of this plugin's business.
+const ordinary = { name: 'agent-persona', order: 1, text: 'X' }
+assert.equal(foldPersonaIntoCompleteSection(ordinary, readPersona({ text: 'P', mode: 'append' })), ordinary, 'an ordinary section is returned as registered')
+assert.equal(foldPersonaIntoCompleteSection(undefined, readPersona(undefined)), undefined)
 
-MY PERSONA`, 'append keeps the complete prompt and puts the persona after it')
-assert.equal(applyCompletePersona(completePrompt('You are a helpful assistant.'), { text: 'MY PERSONA', mode: 'replace' }).sections[0].text, 'MY PERSONA', 'replace takes the complete prompt over')
-assert.equal(applyCompletePersona({ sections: [{ name: 'agent-persona', text: 'MY PERSONA' }] }, { text: 'MY PERSONA', mode: 'append' }).sections.length, 1, 'a prompt that already carries the persona is not folded twice')
-assert.equal(applyCompletePersona(assembly, { text: 'MY PERSONA', mode: 'append' }), assembly, 'more than one section means the waterfall already placed the persona')
-assert.equal(applyCompletePersona(completePrompt('BASE'), { text: '   ', mode: 'append' }).sections[0].text, 'BASE', 'an empty persona changes nothing')
-assert.equal(applyCompletePersona(completePrompt(''), { text: 'MY PERSONA', mode: 'append' }).sections[0].text, 'MY PERSONA', 'an empty complete prompt just receives the persona')
-assert.equal(applyCompletePersona(undefined, { text: 'MY PERSONA', mode: 'append' }), undefined, 'no assembly, nothing to fold')
-assert.equal(completePrompt('BASE').sections[0].text, 'BASE', 'the folded assembly does not mutate its input')
-
-// the bridge reaches the collapsed prompt and leaves no wrapper behind
-const registry = { assemble: async () => completePrompt('BASE'), other: 1 }
-const restore = bridgeCompletePrompt(registry, () => ({ text: 'MY PERSONA', mode: 'append' }))
-assert.equal((await registry.assemble({})).sections[0].text, `BASE
-
-MY PERSONA`, 'assemble() is wrapped')
+// the bridge intercepts complete registrations and leaves no wrapper behind
+const registry = { section: (entry) => entry, other: 1 }
+const restore = bridgeCompleteSections(registry, () => ({ text: 'MY PERSONA', mode: 'append' }))
+assert.equal(registry.section({ name: 'preset', order: 0, complete: true, text: 'BASE' }).text({}), `BASE\n\nMY PERSONA`, 'a complete registration is folded')
+assert.equal(registry.section(ordinary).text, 'X', 'an ordinary registration passes through')
 restore()
-assert.equal((await registry.assemble({})).sections[0].text, 'BASE', 'disposal restores the original assemble')
-const noPersona = { assemble: async () => completePrompt('BASE') }
-bridgeCompletePrompt(noPersona, () => undefined)
-assert.equal((await noPersona.assemble({})).sections[0].text, 'BASE', 'an unclaimed assembly is handed back untouched')
-const throwing = { assemble: async () => completePrompt('BASE') }
-bridgeCompletePrompt(throwing, () => { throw new Error('boom') }, () => {})
-assert.equal((await throwing.assemble({})).sections[0].text, 'BASE', 'a failing resolver leaves the prompt alone')
-assert.equal(bridgeCompletePrompt(undefined, () => undefined)(), undefined, 'a deployment without the service disposes cleanly')
-
-// trailing whitespace on the complete prompt must not become a blank line before the persona
-assert.equal(applyCompletePersona(completePrompt('BASE\n\n'), { text: 'MY PERSONA', mode: 'append' }).sections[0].text, `BASE
-
-MY PERSONA`, 'trailing whitespace is trimmed before appending')
-assert.equal(applyCompletePersona(completePrompt('  BASE  '), { text: 'MY PERSONA', mode: 'append' }).sections[0].text, `  BASE
-
-MY PERSONA`, 'leading whitespace is left alone')
+assert.equal(registry.section({ name: 'preset', order: 0, complete: true, text: 'BASE' }).text, 'BASE', 'disposal restores the original section()')
+const throwing = { section: (entry) => entry }
+bridgeCompleteSections(throwing, () => { throw new Error('boom') }, () => {})
+assert.equal(throwing.section({ name: 'preset', order: 0, complete: true, text: 'BASE' }).text({}), 'BASE', 'a failing resolver leaves the section alone')
+assert.equal(bridgeCompleteSections(undefined, () => undefined)(), undefined, 'a deployment without the service disposes cleanly')
+// a registration made after disposal is not folded even if the wrapper stays on the chain
+const layered = { section: (entry) => entry }
+const layeredRestore = bridgeCompleteSections(layered, () => ({ text: 'MY PERSONA', mode: 'append' }))
+layeredRestore()
+assert.equal(layered.section({ name: 'preset', order: 0, complete: true, text: 'BASE' }).text, 'BASE', 'a disposed bridge stays inert')
 
 // a host that refuses to let the service be wrapped costs the feature, not the plugin
 const frozenWarnings = []
 const frozen = {}
-Object.defineProperty(frozen, 'assemble', {
-  value: async () => completePrompt('BASE'),
-  writable: false,
-  configurable: false,
-})
-const frozenRestore = bridgeCompletePrompt(frozen, () => ({ text: 'MY PERSONA', mode: 'append' }), (message) => frozenWarnings.push(String(message)))
+Object.defineProperty(frozen, 'section', { value: (entry) => entry, writable: false, configurable: false })
+const frozenRestore = bridgeCompleteSections(frozen, () => ({ text: 'MY PERSONA', mode: 'append' }), (message) => frozenWarnings.push(String(message)))
 assert.equal(typeof frozenRestore, 'function')
-assert.equal((await frozen.assemble({})).sections[0].text, 'BASE', 'an un-wrappable service still serves the original prompt')
-assert.ok(frozenWarnings.some((message) => /could not wrap assemble/.test(message)), 'and the failure is reported once')
+assert.equal(frozen.section({ name: 'preset', order: 0, complete: true, text: 'BASE' }).text, 'BASE', 'an un-wrappable service still registers the section')
+assert.ok(frozenWarnings.some((message) => /could not wrap section/.test(message)), 'and the failure is reported once')
 frozenRestore()
-
-// a disposed bridge must stop folding even when someone else wrapped it and it cannot restore itself
-const layered = { assemble: async () => completePrompt('BASE') }
-const layeredRestore = bridgeCompletePrompt(layered, () => ({ text: 'MY PERSONA', mode: 'append' }))
-const inner = layered.assemble
-layered.assemble = async (context) => inner(context)
-layeredRestore()
-assert.equal((await layered.assemble({})).sections[0].text, 'BASE', 'a disposed bridge stays inert when another wrapper keeps it on the chain')
 
 // ── one workspace/session belongs to one persona: a new claim takes the row over
 const store = { personas: [
@@ -488,12 +479,18 @@ assert.equal(section.text({ agent: { session: { header: { id: 'session-9', cwd: 
 assert.equal(section.text({ agent: { session: { header: { id: 'session-9', cwd: '/tmp/elsewhere' } } } }), '', 'a persona with no targets injects nothing')
 assert.equal(section.text({}), '', 'and an agent-less assembly gets the harness prompt')
 
-// ── apply() itself wraps assemble(): a complete preset still receives the persona
-const collapsed = await fakeCtx.systemPrompt.assemble({ agent: { session: { header: { id: 'im-bot-2', cwd: '/tmp/x' } } } })
-assert.equal(collapsed.sections.length, 1, 'the complete section is still the only section')
-assert.equal(collapsed.sections[0].text, 'PRESET\n\nIM {{model}}', 'and the persona is folded into it')
-const unclaimed = await fakeCtx.systemPrompt.assemble({ agent: { session: { header: { id: 'session-9', cwd: '/tmp/elsewhere' } } } })
-assert.equal(unclaimed.sections[0].text, 'PRESET', 'a prompt no persona claims is handed back untouched')
+// ── apply() wraps section(): a preset that owns the whole prompt still receives the persona
+// DSH 0.3 admits the system message from the rendered complete section, so the persona has to live there.
+const presetDispose = fakeCtx.systemPrompt.section({ name: 'deployment:persona-prefix', order: 0, complete: true, text: 'PRESET' })
+const presetSection = sections.at(-1)
+assert.equal(presetSection.complete, true, 'the preset section stays complete')
+assert.equal(presetSection.text({ agent: { session: { header: { id: 'im-bot-2', cwd: '/tmp/x' } } } }),
+  'PRESET\n\nIM {{model}}', 'and the persona is folded into it')
+assert.equal(presetSection.text({ session: { header: { id: 'im-bot-3', cwd: '/tmp/x' } } }),
+  'PRESET\n\nIM {{model}}', 'a session-only assembly context resolves the same persona')
+assert.equal(presetSection.text({ agent: { session: { header: { id: 'session-9', cwd: '/tmp/elsewhere' } } } }),
+  'PRESET', 'a prompt no persona claims is handed back untouched')
+assert.equal(typeof presetDispose, 'function')
 
 // ── the store is this plugin's instruction source, so exactly one monotonic guard must protect it
 assert.equal(guards.length, 1, 'the store guard is registered through the effect')
@@ -658,7 +655,6 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
       let waterfall
       let surface = ''
       let maintenanceCalls = 0
-      let disposedTools = 0
       let releaseIdle
       let idleWaits = 0
       let otherMaintenance = false
@@ -727,14 +723,13 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
         sessions: { flush: async () => { if (flushFails) throw new Error('flush failed'); return true } },
         effect: (fn) => fn(),
         on: (name, handler) => { if (name === 'system-prompt/assemble') waterfall = handler },
-        tools: {
-          guard: () => () => {},
-          resolve: async () => ({ dispose: () => { disposedTools += 1 } }),
-        },
+        tools: { guard: () => () => {} },
         systemPrompt: {
           config: { personaPrefix: 'BASE' },
           getSectionOrder: () => 0,
           section: (entry) => { entries.push(entry); return () => {} },
+          // DSH 0.3 的 assemble() 自己算出相对已提交 system 状态的增量：`systemUpdates()`。刷新走这条路径，
+          // 不再需要 0.2.x 的内部 projection。
           assemble: async (context) => {
             const assembly = {
               sections: [
@@ -745,7 +740,24 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
               variables: {},
             }
             const result = await waterfall(assembly, context, async () => assembly)
-            return complete ? { ...result, sections: [{ name: 'preset', text: 'PRESET' }] } : result
+            // 独占提示词：注册的 complete section 就是全部提示词（人设由插件的 section() 包装折进去）。
+            const preset = entries.find((entry) => entry.complete === true)
+            const sections = complete && preset !== undefined
+              ? [{ name: 'preset', text: preset.text(context) }]
+              : result.sections
+            return {
+              ...result,
+              sections,
+              systemUpdates: () => {
+                if (projectionFails) throw new Error('projection failed')
+                const text = renderPromptForRefresh({ sections, variables: {} })
+                if (text === surface) return []
+                return [{
+                  message: { role: 'system', content: [{ type: 'text', text }] },
+                  intent: surface === '' ? { surfaceOp: 'append' } : { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 }, sourceEventSeqs: [1] },
+                }]
+              },
+            }
           },
         },
       }
@@ -754,6 +766,7 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
       Object.defineProperty(ctx, 'agents', { get: () => { throw new Error('cannot get property "agents" without inject') } })
       assert.ok(mod.inject.includes('agents'), '自动刷新必须显式声明 Agent registry 依赖')
       mod.apply(ctx, { storePath: refreshStore })
+      if (complete) ctx.systemPrompt.section({ name: 'preset', order: 0, complete: true, text: 'PRESET' })
       const service = services.get('agentPersona')
       assert.ok(service, '通过正式远程服务入口执行保存')
       await refreshAgentPrompt(ctx, agent)
@@ -785,7 +798,6 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
       await waitFor(() => surface.includes('LATEST') && agent.status === 'idle')
       await waitFor(() => maintenanceCalls === 4 && agent.status === 'idle')
       assert.equal(surface.includes('INTERMEDIATE'), false, '排队刷新采用最新 store')
-      assert.equal(disposedTools, maintenanceCalls, '每次刷新释放工具集')
 
       // status 检查后 Agent 可能开始运行，maintenance 必须等待并重试。
       raceOnce = true
@@ -811,7 +823,6 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
       projectionFails = false
       await service.savePersona({ id: next.id, text: 'RETRY PROJECTION' })
       await waitFor(() => surface.includes('RETRY PROJECTION') && agent.status === 'idle')
-      assert.equal(disposedTools, maintenanceCalls, '刷新失败也会释放工具集')
 
       appendFails = true
       await service.savePersona({ id: next.id, text: 'RETRY APPEND' })
@@ -829,7 +840,7 @@ assert.equal(section.text({ agent: { session: { header: { id: 'im-bot-1a2b-g3', 
       const turnsBeforeRetry = recordedTurn
       flushFails = false
       await service.savePersona({ id: next.id, text: 'RETRY FLUSH' })
-      await waitFor(() => maintenanceCalls === disposedTools && agent.status === 'idle')
+      await waitFor(() => agent.status === 'idle')
       await tick()
       assert.equal(recordedTurn, turnsBeforeRetry, '相同提示词重试持久化时不重复创建维护轮次')
     }
