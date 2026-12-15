@@ -93,6 +93,6 @@ Personas live in one file, shared by every profile unless you override config.st
 
 Later, from the same profile:
 
-    dsh plugin --profile ${PROFILE} update dsh-agent-persona    # upgrade
+    bash ${PLUGIN_DIR}/scripts/install.sh ${PROFILE}            # upgrade (resolves latest, then pins it)
     dsh plugin --profile ${PROFILE} remove dsh-agent-persona    # uninstall (the persona file stays)
 TIP
