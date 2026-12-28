@@ -93,7 +93,7 @@ dsh --profile web --dump-config | grep -c 'id: agent-persona'   # 期望 1
   所以 `render()` 里包了一层 try/catch 把异常渲染成可见文案，而不是让它冒泡。
   排查时给组件挂 `window.*` 诊断变量是最快的办法（本项目历史上就这么定位到"props 是 undefined"与
   "remote 未挂载"两类问题）。
-- **远程调用**：返回值是信封。页面里可以直接 `ctx.get('remote.agentPersona').listPersonas()`；
+- **远程调用**：返回值是信封。页面里可以直接 `ctx.get('remote:agentPersona').listPersonas()`；
   或在 devtools 里看 `{ ok: false, error: { code: 'gateway/internal' } }`——`gateway/internal` 表示
   host 方法抛了异常，真实原因要看 host 日志或让方法把错误当数据返回。
 - **`$mount` 相关**：描述符清单的 `service` / `namespace` 必须是宿主注册的服务名 `agentPersona`

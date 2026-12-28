@@ -1116,6 +1116,140 @@ mod.deleteVersionAt(del.personas.p5, 1)
 mod.deleteVersionAt(del.personas.p5, 0)
 assert.equal(del.personas.p5.versions.length, 0, 'the last version can be deleted')
 
+// DSH 0.4.0 工作区迁移到环境模型（defaultEnvironmentId + environments.mainDirectory / resources），
+// sessionTitle.get() 返回快照对象 { title }，且多个工作区可能共用同一个主目录。
+{
+  const wsExtra = '/tmp/ws/extra-dir'
+  const env04Ctx = {
+    get: (name) => ({
+      workspaceRegistry: {
+        list: () => [
+          { id: 'w1', title: '多目录项目', defaultEnvironmentId: 'env-1', sessionIds: ['s1', 's2'] },
+          { id: 'w2', title: '同目录工作区', defaultEnvironmentId: 'env-2', sessionIds: ['s3'] },
+        ],
+        environments: {
+          mainDirectory: (envId) => (envId === 'env-1' || envId === 'env-2' ? WS : undefined),
+          get: (envId) => (envId === 'env-1'
+            ? { id: 'env-1', resources: [{ kind: 'dir', path: WS }, { kind: 'dir', path: wsExtra }] }
+            : { id: 'env-2', resources: [{ kind: 'dir', path: WS }] }),
+        },
+      },
+      sessionPersistence: { list: () => [{ header: { id: 's1', cwd: WS, createdAt: 20 } }] },
+      sessions: { get: (id) => (id === 's1' ? { header: { id: 's1', cwd: WS } } : undefined) },
+      sessionTitle: { get: () => ({ title: '活动会话快照标题', eventSeq: 1, updatedAt: 20 }) },
+    }[name]),
+  }
+  const env04Targets = await collectTargets(env04Ctx, { personas: owners })
+  assert.deepEqual(env04Targets.workspaces, [
+    { path: WS, title: '多目录项目', sessionCount: 3, owner: { id: 'owner', name: '前端项目助手' } },
+    { path: wsExtra, title: '多目录项目 · extra-dir', sessionCount: 0, owner: { id: 'wide', name: '整个代码目录' } },
+  ], 'DSH 0.4.0 多目录工作区按环境解析目录、同主目录去重并合并会话计数')
+  assert.equal(env04Targets.sessions[0].title, '活动会话快照标题', '活动会话支持从 SessionTitleSnapshot 对象读取标题')
+}
+
+// DSH 0.4.0 的 systemPrompt.config.personaPrefix 改为 Volatile<string>（通过 .get() 取值），
+// listModels 也支持通过 ctx.llm.listProviders() / listModels() 读取模型目录。
+{
+  const v04Store = join(home, 'dsh-agent-persona', 'v04-personas.json')
+  writeFileSync(v04Store, JSON.stringify({
+    version: 1,
+    personas: [{ id: 'p-rep', name: '替换测试', enabled: true, mode: 'replace', text: '自定义身份', targets: [{ kind: 'workspace', match: 'exact', value: WS }] }],
+  }))
+  const listeners = new Map()
+  const v04Warnings = []
+  const v04Ctx = {
+    logger: { info: () => {}, warn: (msg) => v04Warnings.push(String(msg)) },
+    systemPrompt: {
+      config: { personaPrefix: { get: () => 'You are a coding agent powered by the {{model}} model.' } },
+      getSectionOrder: () => 0,
+      section: () => () => {},
+    },
+    tools: { guard: () => () => {} },
+    agents: { get: () => undefined },
+    sessions: {},
+    effect: (fn) => { fn(); return () => {} },
+    on: (event, listener) => {
+      if (!listeners.has(event)) listeners.set(event, [])
+      listeners.get(event).push(listener)
+      return () => {}
+    },
+    get: (name) => ({
+      systemPrompt: v04Ctx.systemPrompt,
+      llm: {
+        listProviders: () => [{ id: 'deepseek-official', name: 'DeepSeek' }],
+        listModels: async (provider) => (provider === 'deepseek-official' ? [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] : []),
+      },
+      agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }) },
+    }[name]),
+  }
+  mod.apply(v04Ctx, { storePath: v04Store })
+  const assembleHook = listeners.get('system-prompt/assemble')[0]
+  const replaced = await assembleHook(
+    {},
+    { session: { header: { id: 's-v04', cwd: WS } } },
+    async () => ({
+      sections: [
+        { name: 'harness:identity', text: 'You are an AI agent powered by DeepSeek Harness.' },
+        { name: 'deployment:persona-prefix', text: 'You are a coding agent powered by the {{model}} model.' },
+        { name: 'agent-persona', text: '自定义身份' },
+      ],
+    }),
+  )
+  assert.equal(replaced.sections[0].text, '', 'Volatile personaPrefix 下 replace 清掉 harness identity')
+  assert.equal(replaced.sections[1].text, '', 'Volatile personaPrefix 下 replace 清掉部署默认前缀')
+  assert.equal(v04Warnings.some((msg) => msg.includes('cannot read the deployment persona')), false, '读取 Volatile personaPrefix 不再触发无法读取告警')
+  const foreignKept = await assembleHook(
+    {},
+    { session: { header: { id: 's-v04', cwd: WS } } },
+    async () => ({
+      sections: [
+        { name: 'deployment:persona-prefix', text: '预设自己的专属前缀' },
+        { name: 'agent-persona', text: '自定义身份' },
+      ],
+    }),
+  )
+  assert.equal(foreignKept.sections[0].text, '预设自己的专属前缀', '正确读出 Volatile 前缀后仍会保护预设自己的前缀')
+  const modelList = await mod.collectModels(v04Ctx, { hostDefault: { provider: 'deepseek-official', model: 'deepseek-flash' } })
+  assert.deepEqual(modelList.models, [{ provider: 'deepseek-official', model: 'deepseek-chat', name: 'DeepSeek Chat' }], '无 modelCatalog 时从 ctx.llm 列出模型')
+
+  // DSH 0.4.0 的 SystemPrompt 不在实例上保存 config，而是把 () => config.personaPrefix.get() 注册到 global layer。
+  const layerWarnings = []
+  let layerHook
+  const layerSystemPrompt = {
+    layers: {
+      global: {
+        sections: new Map([
+          ['deployment:persona-prefix', [{ definition: { text: () => 'You are a coding agent powered by the {{model}} model.' } }]],
+        ]),
+      },
+    },
+    getSectionOrder: () => 0,
+    section: () => () => {},
+  }
+  mod.apply({
+    logger: { info: () => {}, warn: (msg) => layerWarnings.push(String(msg)) },
+    systemPrompt: layerSystemPrompt,
+    tools: { guard: () => () => {} },
+    agents: { get: () => undefined },
+    sessions: {},
+    effect: (fn) => { fn(); return () => {} },
+    on: (event, listener) => { if (event === 'system-prompt/assemble') layerHook = listener; return () => {} },
+    get: (name) => (name === 'systemPrompt' ? layerSystemPrompt : undefined),
+  }, { storePath: v04Store })
+  const layerReplaced = await layerHook(
+    {},
+    { session: { header: { id: 's-layer', cwd: WS } } },
+    async () => ({
+      sections: [
+        { name: 'deployment:persona-prefix', text: 'You are a coding agent powered by the {{model}} model.' },
+        { name: 'agent-persona', text: '自定义身份' },
+      ],
+    }),
+  )
+  assert.equal(layerReplaced.sections[0].text, '', '从 global layer 读出部署默认前缀时 replace 准确清除')
+  assert.equal(layerWarnings.some((msg) => msg.includes('cannot read the deployment persona')), false, '从 global layer 读出部署默认前缀时不再告警')
+}
+
 console.log(JSON.stringify({
   ok: true,
   checks: assertions,

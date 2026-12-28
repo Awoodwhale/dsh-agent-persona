@@ -1027,7 +1027,13 @@ const projectionValue = (record, key) => {
 const readProjectionLabel = async (ctx, id) => {
   const fromRecord = (record) => {
     if (record === undefined) return undefined
-    const title = projectionValue(record, 'title')
+    const rawTitle = projectionValue(record, 'title')
+    const titleSnapshot = projectionValue(record, 'titleSnapshot')
+    const title = typeof rawTitle === 'string' && rawTitle !== ''
+      ? rawTitle
+      : typeof titleSnapshot?.title === 'string' && titleSnapshot.title !== ''
+        ? titleSnapshot.title
+        : undefined
     const inputs = projectionValue(record, 'titleInput')
     const outline = projectionValue(record, 'turnOutline')?.turns
     const latest = Array.isArray(outline) && outline.length > 0 ? outline[outline.length - 1]?.prompt : undefined
@@ -1038,7 +1044,7 @@ const readProjectionLabel = async (ctx, id) => {
       : Array.isArray(outline) && outline.length > 0 ? outline.length
         : Number.isFinite(inputs?.count) ? inputs.count : undefined
     return {
-      title: typeof title === 'string' && title !== '' ? title : undefined,
+      title,
       firstPrompt: typeof inputs?.first?.text === 'string' ? inputs.first.text : undefined,
       latestPrompt: typeof latest === 'string' ? latest : undefined,
       ...(turns === undefined ? {} : { turns }),
@@ -1086,26 +1092,67 @@ export const collectTargets = async (ctx, { personas = [], warn = () => {} } = {
   }
 
   const workspaces = []
+  const workspaceByPath = new Map()
+  const addWorkspacePath = (path, title, sessionCount) => {
+    if (typeof path !== 'string' || path === '') return
+    const key = pathKey(path)
+    const existing = workspaceByPath.get(key)
+    if (existing !== undefined) {
+      existing.sessionCount += sessionCount
+      return
+    }
+    const owner = ownerOf('workspace', path)
+    const entry = {
+      path,
+      title: typeof title === 'string' && title !== '' ? title : path,
+      sessionCount,
+      ...(owner === undefined ? {} : { owner }),
+    }
+    workspaceByPath.set(key, entry)
+    workspaces.push(entry)
+  }
+  const workspaceDirsOf = (registry, workspace) => {
+    if (typeof workspace?.path === 'string' && workspace.path !== '') return [workspace.path]
+    const envId = workspace?.defaultEnvironmentId
+    if (typeof envId !== 'string' || envId === '') return []
+    const dirs = []
+    const environments = registry?.environments
+    try {
+      const mainDir = environments?.mainDirectory?.(envId)
+      if (typeof mainDir === 'string' && mainDir !== '') dirs.push(mainDir)
+    } catch {
+      /* environment may be missing during teardown */
+    }
+    try {
+      const env = environments?.get?.(envId)
+      for (const resource of env?.resources ?? []) {
+        if (resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path !== '') {
+          if (!dirs.some((item) => samePath(item, resource.path))) dirs.push(resource.path)
+        }
+      }
+    } catch {
+      /* fall back to mainDirectory alone */
+    }
+    return dirs
+  }
   try {
     const registry = ctx.get('workspaceRegistry')
     const list = registry?.list
     if (typeof list !== 'function') throw new Error('this deployment exposes no workspace list')
     for (const workspace of (await list.call(registry)) ?? []) {
-      const path = typeof workspace?.path === 'string' ? workspace.path : undefined
-      if (path === undefined) continue
+      const dirs = workspaceDirsOf(registry, workspace)
+      if (dirs.length === 0) continue
       let sessionCount = 0
       try {
         sessionCount = (workspace.sessionIds ?? []).length
       } catch {
         sessionCount = 0
       }
-      const owner = ownerOf('workspace', path)
-      workspaces.push({
-        path,
-        title: typeof workspace.title === 'string' && workspace.title !== '' ? workspace.title : path,
-        sessionCount,
-        ...(owner === undefined ? {} : { owner }),
-      })
+      const baseTitle = typeof workspace.title === 'string' && workspace.title !== '' ? workspace.title : dirs[0]
+      addWorkspacePath(dirs[0], baseTitle, sessionCount)
+      for (const extraDir of dirs.slice(1)) {
+        addWorkspacePath(extraDir, `${baseTitle} · ${basename(extraDir) || extraDir}`, 0)
+      }
     }
   } catch (error) {
     warn('the workspace list is unavailable; target values must be typed', error)
@@ -1141,7 +1188,8 @@ export const collectTargets = async (ctx, { personas = [], warn = () => {} } = {
       let title
       try {
         const session = live?.get?.(id) ?? row?.session
-        const value = session === undefined ? undefined : titles?.get?.(session)
+        const rawTitle = session === undefined ? undefined : titles?.get?.(session)
+        const value = typeof rawTitle === 'string' ? rawTitle : typeof rawTitle?.title === 'string' ? rawTitle.title : undefined
         if (typeof value === 'string' && value !== '') title = value
       } catch {
         /* a title is a nice-to-have, never a requirement */
@@ -1740,6 +1788,62 @@ export const collectSessionHistory = async (ctx, id, options = {}) => {
 
 
 
+/** Collect available models from legacy modelCatalog, host ctx.llm, host default, or row config. */
+export const collectModels = async (ctx, { hostDefault, configured, warn = () => {} } = {}) => {
+  const models = []
+  const seen = new Set()
+  const pushModel = (provider, modelId, displayName) => {
+    if (typeof modelId !== 'string' || modelId === '') return
+    const prov = typeof provider === 'string' && provider !== '' ? provider : 'unknown'
+    const key = `${prov}\u0000${modelId}`
+    if (seen.has(key)) return
+    seen.add(key)
+    models.push({ provider: prov, model: modelId, name: typeof displayName === 'string' && displayName !== '' ? displayName : modelId })
+  }
+  try {
+    const catalog = ctx.get('modelCatalog')
+    const groups = (await catalog?.list?.()) ?? catalog?.groups ?? []
+    for (const group of groups) {
+      for (const model of group?.models ?? []) {
+        pushModel(group.id, model.id, model.name)
+      }
+    }
+  } catch (error) {
+    warn('model catalog unavailable; falling back to llm providers', error)
+  }
+  if (models.length === 0) {
+    try {
+      const llm = ctx.get('llm')
+      const providers = (await llm?.listProviders?.()) ?? []
+      for (const provider of providers) {
+        const providerId = provider?.id
+        if (typeof providerId !== 'string' || providerId === '') continue
+        try {
+          const entries = (await llm?.listModels?.(providerId)) ?? []
+          for (const model of entries) {
+            pushModel(providerId, model?.id, model?.name)
+          }
+        } catch {
+          /* a single provider failing must not hide the remaining providers */
+        }
+      }
+    } catch (error) {
+      warn('llm model list unavailable; falling back to the host default model', error)
+    }
+  }
+  if (models.length === 0 && hostDefault !== undefined && hostDefault !== null) {
+    pushModel(hostDefault.provider, hostDefault.model, hostDefault.model)
+  }
+  if (models.length === 0 && configured !== undefined && configured !== null && typeof configured.model === 'string' && configured.model !== '') {
+    pushModel(configured.provider, configured.model, configured.model)
+  }
+  return {
+    models,
+    hostDefault: hostDefault ?? null,
+    configured: configured ?? null,
+  }
+}
+
 /** `agentPersona` — the namespace the settings page talks to. */
 class WorkspacePersonaService extends TypertRemoteService {
   constructor(ctx, runtime) {
@@ -2090,13 +2194,22 @@ export function apply(ctx, config = {}) {
   // the persona in our section stands alone. Another author's persona (an agent
   // preset or subagent that shadowed the section) is never overwritten.
   const deploymentPrefix = () => {
+    const readGlobalSection = (service) => {
+      const entries = service?.layers?.global?.sections?.get?.(PERSONA_PREFIX_SECTION)
+      const def = Array.isArray(entries) ? entries[0]?.definition : undefined
+      if (def === undefined) return undefined
+      return typeof def.text === 'function' ? def.text({}) : def.text
+    }
     for (const read of [
       () => ctx.systemPrompt?.config?.personaPrefix,
       () => ctx.systemPrompt?.ctx?.config?.personaPrefix,
       () => ctx.get('systemPrompt')?.config?.personaPrefix,
+      () => readGlobalSection(ctx.systemPrompt),
+      () => readGlobalSection(ctx.get('systemPrompt')),
     ]) {
       try {
-        const value = read()
+        const raw = read()
+        const value = typeof raw === 'string' ? raw : typeof raw?.get === 'function' ? raw.get() : undefined
         if (typeof value === 'string') return value
       } catch {
         /* try the next accessor */
@@ -2498,28 +2611,9 @@ export function apply(ctx, config = {}) {
     },
 
     async models() {
-      const models = []
-      try {
-        const catalog = ctx.get('modelCatalog')
-        const groups = (await catalog?.list?.()) ?? catalog?.groups ?? []
-        for (const group of groups) {
-          for (const model of group?.models ?? []) {
-            models.push({ provider: group.id ?? 'unknown', model: model.id, name: model.name ?? model.id })
-          }
-        }
-      } catch (error) {
-        warn('model catalog unavailable; falling back to the host default model', error)
-      }
       const host = hostDefaultModel()
-      if (models.length === 0 && host !== undefined) models.push({ provider: host.provider, model: host.model, name: host.model })
-      if (models.length === 0 && configuredModel !== undefined) {
-        models.push({ provider: configuredProvider ?? 'unknown', model: configuredModel, name: configuredModel })
-      }
-      return {
-        models,
-        hostDefault: host ?? null,
-        configured: configuredModel === undefined ? null : { provider: configuredProvider ?? null, model: configuredModel },
-      }
+      const configured = configuredModel === undefined ? null : { provider: configuredProvider ?? null, model: configuredModel }
+      return collectModels(ctx, { hostDefault: host, configured, warn })
     },
     async tune(input) {
       const mode = TUNE_MODES.has(input?.mode) ? input.mode : 'polish'

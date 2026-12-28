@@ -12,19 +12,19 @@
 
 同一个 DSH 里常常同时跑着好几摊活。写前端时，你希望 agent 直接给改法、少客套；写文档时，你希望它先把结构讲清楚；盯告警的会话里，你希望它动手前先确认。这些差别不方便全塞进 `AGENTS.md`——工作区指令进的是 user 角色消息，模型可以不完全照办。
 
-这个插件把人设写成 **system prompt 的一个 section**（section 名 `agent-persona`，紧跟在 DSH 自带的身份行之后），再按工作区路径或会话 id 分发。一个位置只属于一条人设，越具体的规则越优先。保存后，本进程已组装过提示词的活动会话会在空闲时自动刷新真实 system prompt，无需发送消息。刷新增加一个维护轮次，不调用模型；当前适配并实测 DSH `0.3.0-rc.2`（含「聊天模式」这类独占提示词的 Agent 预设），升级宿主需复测，详见[兼容说明](docs/architecture.md#32-保存人设后自动刷新当前会话)。
+这个插件把人设写成 **system prompt 的一个 section**（section 名 `agent-persona`，紧跟在 DSH 自带的身份行之后），再按工作区路径或会话 id 分发。一个位置只属于一条人设，越具体的规则越优先。保存后，本进程已组装过提示词的活动会话会在空闲时自动刷新真实 system prompt，无需发送消息。刷新增加一个维护轮次，不调用模型；当前适配并实测 DSH `0.4.0-rc.1`（含多目录工作区及「聊天模式」这类独占提示词的 Agent 预设），升级宿主需复测，详见[兼容说明](docs/architecture.md#32-保存人设后自动刷新当前会话)。
 
 ## 安装
 
-要求 DSH `0.2.0-rc.2` 及以上；当前版本在 `0.3.0-rc.2` 上实测通过（完整兼容列表见下文）。先在插件市场（如 dshmarket）或命令行装进你要用的 profile：
+要求 DSH `0.2.0-rc.2` 及以上；当前版本在 `0.4.0-rc.1` 上实测通过（完整兼容列表见下文）。先在插件市场（如 dshmarket）或命令行装进你要用的 profile：
 
 ```bash
-dsh plugin --profile web add dsh-agent-persona@0.3.0
+dsh plugin --profile web add dsh-agent-persona@0.4.0
 ```
 
 装完设置左栏会多出 **Agent 人设**；`~/.dsh/dsh-agent-persona/state.json` 里也有加载心跳，写明了加载的文件、版本、人设存哪、一共几条。
 
-命令里的版本号换成你要的版本即可。**不要写 `@latest`**：profile 的 pnpm 启用了供应环节年龄限制（`minimumReleaseAge`）时，刚刚发布的版本会被跳过，`@latest` 装到上一版（实测：`add dsh-agent-persona@latest` 装到 `0.2.4`，写明 `@0.3.0` 才会把它加进 `minimumReleaseAgeExclude` 并装上）。拿不准最新版本号时先查：`npm view dsh-agent-persona@latest version`。
+命令里的版本号换成你要的版本即可。**不要写 `@latest`**：profile 的 pnpm 启用了供应环节年龄限制（`minimumReleaseAge`）时，刚刚发布的版本会被跳过，`@latest` 装到上一版（实测：写明精确版本号 `@0.4.0` 才会把它加进 `minimumReleaseAgeExclude` 并装上）。拿不准最新版本号时先查：`npm view dsh-agent-persona@latest version`。
 
 新装的行会被运行中的宿主直接挂上；升级后如果设置页标题旁的版本号没变，在 **插件 → dsh-agent-persona** 里把该行的启用开关点一次（会触发一次 profile 重组合），或**重启一次 `dsh web`**。宿主由 systemd 之类的服务托管时，用 `sudo systemctl restart <你的服务名>` 重启，别自己 kill 掉进程再手起。
 
@@ -165,14 +165,15 @@ DSH 组装到最后会把别的 section 全扔掉，插件写的那节也一样�
 
 ## 兼容性
 
-当前 `package.json` 的 `dsh.compatibility` 声明为这些版本，`engines.dsh` 同样限定 `>=0.2.0-rc.2 <0.4.0`：
+当前 `package.json` 的 `dsh.compatibility` 声明为这些版本，`engines.dsh` 同样限定 `>=0.2.0-rc.2 <0.5.0-0`：
 
 | DSH 版本 | 说明 |
 |---|---|
 | `0.2.0-rc.2` | 支持的最早版本 |
 | `0.2.1-rc.2` | 实测通过 |
 | `0.2.2-rc.1` | 实测通过（0.2.x 分支的最后一版适配） |
-| `0.3.0-rc.2` | 本版实测通过（当前发布目标；React 19 客户端、`system-prompt/assemble` 的 session 组装上下文、独占提示词预设） |
+| `0.3.0-rc.2` | 实测通过（React 19 客户端、`system-prompt/assemble` 的 session 组装上下文、独占提示词预设） |
+| `0.4.0-rc.1` | 本版实测通过（当前发布目标；工作区多目录环境、`Volatile` 配置、`remote:` 关联服务键名） |
 
 这张表只表示「我们在这些版本上跑过」，不是对更早或更新版本的兼容承诺。
 

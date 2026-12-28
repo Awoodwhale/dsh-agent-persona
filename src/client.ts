@@ -3547,7 +3547,7 @@ const since = (timestamp) => {
       void (async () => {
         try {
           await ctx.remote.$mount(RPC_REMOTE)
-          capturedApi = ctx.get('remote.agentPersona')
+          capturedApi = ctx.get('remote:agentPersona') ?? ctx.get('remote.agentPersona')
         } catch (error) {
           ctx.logger?.warn?.(`[${NS}] could not mount remote namespace: ${String(error)}`)
         }

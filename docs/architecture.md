@@ -8,7 +8,7 @@
 | 半边 | 源码 | 构建产物 | 运行位置 | 职责 |
 |---|---|---|---|---|
 | host | `src/index.ts` | `lib/index.js` + `lib/index.d.ts` | DSH Node 进程 | 读写人设存储、解析匹配、注册 system-prompt section、对外提供 `agentPersona` 远程服务 |
-| client | `src/client.ts` | `lib/client.js`（单文件 bundle） | 浏览器（Web app） | 设置页、对话页「人设」Tab、侧边栏卡片；挂载远程描述符后经 `ctx.get('remote.agentPersona')` 调宿主 |
+| client | `src/client.ts` | `lib/client.js`（单文件 bundle） | 浏览器（Web app） | 设置页、对话页「人设」Tab、侧边栏卡片；挂载远程描述符后经 `ctx.get('remote:agentPersona')` 调宿主 |
 
 源码是 **TypeScript**，`lib/` **不进 git**（`.gitignore` 里），由 `npm run build` 产出：
 

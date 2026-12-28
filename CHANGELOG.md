@@ -4,6 +4,40 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-28
+
+### Fixed
+
+- **适配 DSH 0.4.0 工作区多目录环境模型。** DSH 0.4.0 移除 `Workspace.path`，改为通过
+  `workspace.defaultEnvironmentId` 与 `workspaceRegistry.environments` 管理多个本地目录。
+  `listTargets` 现在兼容旧版 `workspace.path` 与 0.4.0 的 `environments.mainDirectory()` 和
+  `environments.get().resources`，主目录与附加目录均可从工作区下拉框选择，多个工作区共用同一
+  主目录时自动去重并合并会话数。
+- **`replace` 模式正确读取 DSH 0.4.0 的 `Volatile<string>` 部署默认前缀。** DSH 0.4.0 将
+  `systemPrompt.config.personaPrefix` 调整为 `Volatile` 对象（通过 `.get()` 取值），现已
+  兼容直接字符串与 `Volatile` 对象，消除无法读取部署前缀的告警，同时继续保护 Agent 预设的
+  专属前缀。
+- **修复活动会话标题在目标选择器中漏读的问题。** `sessionTitle.get(session)` 返回
+  `SessionTitleSnapshot` 对象（`{ title, ... }`），现同时兼容对象与字符串返回值，投影缓存
+  也兼容 `title` 与 `titleSnapshot`。
+- **`listModels` 支持从 `ctx.llm` 读取可用模型列表。** 在宿主不提供旧版 `modelCatalog` 时，
+  改由 `llm.listProviders()` 与 `llm.listModels(provider)` 获取模型列表，无结果时回退到宿主
+  默认模型或插件配置。
+
+### Changed
+
+- **适配 DSH `0.4.0-rc.1`。** `engines.dsh` 与 `@deepseek-ai/dsh-*` 的 `peerDependencies`
+  调整为 `>=0.2.0-rc.2 <0.5.0-0`，`dsh.compatibility.dshReleases` 增加 `0.4.0-rc.1`。
+- 客户端按照 Cordis 0.4 关联服务键名规范改用 `ctx.get('remote:agentPersona')`，同时保留对
+  旧版 `remote.agentPersona` 的兼容。
+
+### Verified
+
+- 在本机 DSH `0.4.0-rc.1` 隔离 profile 上通过端到端运行与浏览器界面核验：多目录工作区下拉、
+  活动会话标题、`standard` 与 `chat` 预设的 `append` / `replace` 注入及自动刷新、`agentPersona/*`
+  远程调用，以及设置页、对话页「人设」标签与插件详情页全部正常。
+- `npm run build`、`npm run typecheck` 与 `npm test` 全部通过。
+
 ## [0.3.0] - 2026-12-15
 
 ### Fixed

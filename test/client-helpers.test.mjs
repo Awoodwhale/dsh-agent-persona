@@ -217,6 +217,7 @@ const serviceName = (endpointsSrc.match(/RPC_SERVICE = '([^']+)'/) ?? [])[1]
 assert.equal(serviceName, 'agentPersona', 'the single source declares the service name')
 assert.ok(source.includes("from './remote.js'"), 'the client mounts the descriptor manifest')
 assert.ok(source.includes('$mount(RPC_REMOTE)'), 'passing it to the remote service')
+assert.ok(source.includes("ctx.get('remote:agentPersona')"), 'the client reads the 0.4 colon-separated remote key')
 assert.ok(readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8').includes(`super(ctx, '${serviceName}')`), 'which is what the host registers')
 assert.ok(remote.includes(`service: "${serviceName}"`), 'the generated remote names that service')
 assert.ok(remote.includes(`namespace: "${serviceName}"`), 'under that namespace')

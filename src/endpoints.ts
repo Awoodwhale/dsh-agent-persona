@@ -6,7 +6,7 @@
 export const RPC_PACKAGE = 'dsh-agent-persona'
 /**
  * The cordis service name the host registers (super(ctx, 'agentPersona')) and the namespace the
- * browser half reads (ctx.get('remote.agentPersona')). It is NOT the package name: filling these two
+ * browser half reads (ctx.get('remote:agentPersona')). It is NOT the package name: filling these two
  * fields with the package name mounts the namespace under a key nothing ever looks up.
  */
 export const RPC_SERVICE = 'agentPersona'

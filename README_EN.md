@@ -12,17 +12,17 @@ Different system prompt personas for different **workspaces** and **sessions**.
 
 One DSH install usually runs several kinds of work at once. While you're writing frontend code, you want the agent to give you the edit and skip the pleasantries. While you're writing docs, you want structure first. In a session where you're watching alerts, you want it to confirm before touching anything. Stuffing all of that into `AGENTS.md` doesn't work well — workspace instructions arrive as a user message, and the model is free to treat them as advice.
 
-This plugin writes a persona as **a section of the system prompt** (section name `agent-persona`, right after DSH's built-in identity line) and dispatches it by workspace path or session id. One location belongs to at most one persona, and the more specific rule wins. After saving, active sessions whose prompts have been assembled in this process automatically refresh their actual system prompt when idle, without sending a message. A refresh adds one maintenance turn without calling the model. This path is adapted and tested on DSH `0.3.0-rc.2`, including agent presets that own the whole prompt (Chat mode); revalidate after host upgrades. See the [compatibility details](docs/architecture.md#32-保存人设后自动刷新当前会话).
+This plugin writes a persona as **a section of the system prompt** (section name `agent-persona`, right after DSH's built-in identity line) and dispatches it by workspace path or session id. One location belongs to at most one persona, and the more specific rule wins. After saving, active sessions whose prompts have been assembled in this process automatically refresh their actual system prompt when idle, without sending a message. A refresh adds one maintenance turn without calling the model. This path is adapted and tested on DSH `0.4.0-rc.1`, including multi-directory workspaces and agent presets that own the whole prompt (Chat mode); revalidate after host upgrades. See the [compatibility details](docs/architecture.md#32-保存人设后自动刷新当前会话).
 
 ## Install
 
-Requires DSH `0.2.0-rc.2` or newer; this release is tested on `0.3.0-rc.2` (full list below). Install it into the profile you use, either from a plugin market such as dshmarket or from the CLI:
+Requires DSH `0.2.0-rc.2` or newer; this release is tested on `0.4.0-rc.1` (full list below). Install it into the profile you use, either from a plugin market such as dshmarket or from the CLI:
 
 ```bash
-dsh plugin --profile web add dsh-agent-persona@0.3.0
+dsh plugin --profile web add dsh-agent-persona@0.4.0
 ```
 
-Replace the version with the one you want. **Do not write `@latest`**: when the profile enables pnpm's `minimumReleaseAge` supply-chain policy, a just-published version is skipped and `@latest` installs the previous release (observed: `add dsh-agent-persona@latest` installed `0.2.4`, while `@0.3.0` added it to `minimumReleaseAgeExclude` and installed it). When unsure of the current version, read it first: `npm view dsh-agent-persona@latest version`.
+Replace the version with the one you want. **Do not write `@latest`**: when the profile enables pnpm's `minimumReleaseAge` supply-chain policy, a just-published version is skipped and `@latest` installs the previous release (observed: specifying an exact version such as `@0.4.0` adds it to `minimumReleaseAgeExclude` and installs it). When unsure of the current version, read it first: `npm view dsh-agent-persona@latest version`.
 
 The newly installed row mounts into the running host. After an upgrade, if the version beside the settings title did not change, toggle the row's enable switch once under **Plugins → dsh-agent-persona** (that recomposes the profile) or **restart `dsh web` once**. If a service manager runs the host, restart that service instead (for example `sudo systemctl restart <your-unit>`); don't kill the process and start `dsh web` by hand.
 
@@ -162,14 +162,15 @@ If the file exists but cannot be read, the page says why, and backs the original
 
 ## Compatibility
 
-The current `dsh.compatibility` in `package.json` declares these versions, and `engines.dsh` pins the range `>=0.2.0-rc.2 <0.4.0`:
+The current `dsh.compatibility` in `package.json` declares these versions, and `engines.dsh` pins the range `>=0.2.0-rc.2 <0.5.0-0`:
 
 | DSH version | Notes |
 |---|---|
 | `0.2.0-rc.2` | Earliest supported version |
 | `0.2.1-rc.2` | Tested |
 | `0.2.2-rc.1` | Tested; last 0.2.x release adapted |
-| `0.3.0-rc.2` | Tested; current release target (React 19 client, session-based `system-prompt/assemble`, complete-prompt presets) |
+| `0.3.0-rc.2` | Tested (React 19 client, session-based `system-prompt/assemble`, complete-prompt presets) |
+| `0.4.0-rc.1` | Tested; current release target (multi-directory workspace environments, `Volatile` config values, `remote:` service keys) |
 
 The table means "we ran it on these versions", not a compatibility promise for older or newer ones.
 
