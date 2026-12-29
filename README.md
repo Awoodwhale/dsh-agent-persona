@@ -1,203 +1,245 @@
+<p align="center">
+  <img src="docs/images/showcase/banner.png" alt="dsh-agent-persona：按工作区与会话分发系统提示词人设" width="100%" />
+</p>
+
+<div align="center">
+
 # dsh-agent-persona
 
-给不同的**工作区**、不同的**会话**，用不同的 system prompt 人设。
+**为 DeepSeek Harness（DSH）的不同工作区与会话分发专属系统提示词人设**
 
-[![npm](https://img.shields.io/npm/v/dsh-agent-persona)](https://www.npmjs.com/package/dsh-agent-persona)
-[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
-[![ci](https://github.com/Awoodwhale/dsh-agent-persona/actions/workflows/ci.yml/badge.svg)](https://github.com/Awoodwhale/dsh-agent-persona/actions/workflows/ci.yml)
+[English](./README_EN.md) · [更新日志](./CHANGELOG.md) · [架构说明](./docs/architecture.md) · [开发指南](./docs/development.md) · [配套插件](#配套插件推荐)
 
-[English](./README_EN.md)
+[![npm version](https://img.shields.io/npm/v/dsh-agent-persona?color=2563eb&label=npm)](https://www.npmjs.com/package/dsh-agent-persona)
+[![CI](https://github.com/Awoodwhale/dsh-agent-persona/actions/workflows/ci.yml/badge.svg)](https://github.com/Awoodwhale/dsh-agent-persona/actions/workflows/ci.yml)
+[![DSH](https://img.shields.io/badge/DSH-0.2%20~%200.4-0ea5e9)](./package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-43853d)](./package.json)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue)](./LICENSE)
 
-## 它解决什么问题
+<p align="center">
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#工作原理">工作原理</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#界面与功能演示">界面与功能演示</a> ·
+  <a href="#配置与数据安全">配置与数据安全</a> ·
+  <a href="#配套插件推荐">配套插件推荐</a>
+</p>
 
-同一个 DSH 里常常同时跑着好几摊活。写前端时，你希望 agent 直接给改法、少客套；写文档时，你希望它先把结构讲清楚；盯告警的会话里，你希望它动手前先确认。这些差别不方便全塞进 `AGENTS.md`——工作区指令进的是 user 角色消息，模型可以不完全照办。
+</div>
 
-这个插件把人设写成 **system prompt 的一个 section**（section 名 `agent-persona`，紧跟在 DSH 自带的身份行之后），再按工作区路径或会话 id 分发。一个位置只属于一条人设，越具体的规则越优先。保存后，本进程已组装过提示词的活动会话会在空闲时自动刷新真实 system prompt，无需发送消息。刷新增加一个维护轮次，不调用模型；当前适配并实测 DSH `0.4.0-rc.1`（含多目录工作区及「聊天模式」这类独占提示词的 Agent 预设），升级宿主需复测，详见[兼容说明](docs/architecture.md#32-保存人设后自动刷新当前会话)。
+> [!TIP]
+> 专注 **AI 身份与系统提示词人设管理**；如果您还需要按全局、项目与会话三层管理本机 Skill 目录和 MCP 服务器，推荐搭配使用姐妹插件 [dsh-skill-mcp-manager](https://github.com/Awoodwhale/dsh-skill-mcp-manager)。
 
-## 安装
+## 为什么需要 dsh-agent-persona
 
-要求 DSH `0.2.0-rc.2` 及以上；当前版本在 `0.4.0-rc.1` 上实测通过（完整兼容列表见下文）。先在插件市场（如 dshmarket）或命令行装进你要用的 profile：
+同一个 DSH 实例里常常同时推进多类工作：写前端代码时希望模型直接给改动少寒暄，写文档时希望先梳理结构，处理线上排查时希望执行改动前先确认。将这些行为规范全部写进 `AGENTS.md` 存在明显局限：`AGENTS.md` 经由 user 角色消息注入，指令权重低于系统提示词。
+
+`dsh-agent-persona` 将您定义的人设直接注册为 **system prompt 的独立分段**（分段名 `agent-persona`，紧跟宿主身份行之后），按工作区目录或会话 ID 自动分发：
+
+1. 指令层级更高：作为 system prompt 分段参与每次组装，支持 `append` 追加与 `replace` 替换两种模式。
+2. 全面适配 DSH 0.4.0：原生支持多目录工作区环境模型、`Volatile` 配置与 `complete: true` 独占提示词预设（如聊天模式）。
+3. 改完即时生效：保存后，本进程已组装过提示词的活动会话会在空闲时通过维护轮次自动刷新真实 system prompt，无需发送新消息，也不触发模型调用。
+
+## 核心能力
+
+<p align="center">
+  <img src="docs/images/showcase/features.png" alt="dsh-agent-persona 核心能力全景" width="100%" />
+</p>
+
+| 能力维度 | 说明 |
+|---|---|
+| **多维度范围分发** | 支持按工作区目录（兼容 DSH 0.4.0 主目录与附加目录）或指定会话 ID 绑定规则，提供完全一致、前缀、包含、正则四种匹配方式以及全局兜底默认人设 |
+| **双注入模式与独占预设兼容** | 支持 `append`（保留宿主身份句后追加）与 `replace`（移除宿主身份句与部署默认前缀），并桥接 `complete: true` 独占提示词预设 |
+| **多入口实时联动** | 提供设置页、对话页顶部「人设」标签、`dsh-better-sidebar` 右侧栏卡片与插件详情页 4 个入口，6 项界面选项在任意入口切换后即时同步 |
+| **AI 辅助调优与 Markdown 预览** | 内置润色、扩写、精简、起草四种调优模式，默认使用 DSH 当前配置的模型并兼容 `ctx.llm` 模型枚举；AI 仅生成建议稿，确认采用并保存后才写入磁盘 |
+| **链式版本历史（可选）** | 开启后自动按人设记录逐行 diff，支持内容哈希（sha256 前 16 位）去重、任意版本恢复、删除节点自动重算链式 diff 与损坏自愈 |
+| **导入导出与写入守卫** | 支持 JSON 导出与实时解析预览导入（导入条目一律新建并默认停用）；内置 `tools.guard` 拦截模型工具改写人设与历史文件 |
+
+## 工作原理
+
+<p align="center">
+  <img src="docs/images/showcase/workflow.png" alt="人设匹配与系统提示词注入流程" width="100%" />
+</p>
+
+### 匹配优先级规则
+
+每次组装 system prompt 时，按以下顺序裁定唯一生效的人设：
+
+1. 跳过已停用以及未配置任何适用范围的条目（未配范围的人设视为草稿态，仅开启「默认人设」时作为兜底参与）。
+2. 对命中规则按具体度打分：`sessionId` 权值 3、`workspace` 权值 1；匹配方式中 `exact` 为 2、`prefix` 为 1、`contains` 与 `regex` 为 0；按 `kind * 2 + match` 计算得分（从 8 分到 2 分），每条人设取自身命中的最高分参与竞争。
+3. 得分最高者胜出；得分相同时按人设列表从上到下的顺序取靠前条目。
+4. 若所有范围规则均未命中且存在启用的「默认人设」，则启用该兜底人设；否则不注入任何内容。
+5. 若中选人设的正文去除空白后为空，表示该位置显式不注入人设。
+
+> [!NOTE]
+> 对于工作区路径规则，`exact` 与 `prefix` 均会自动展开 `~/` 并归一化路径，`prefix` 按目录分隔符边界判断（例如 `/work/app` 不会误匹配 `/work/app-v2`），Windows 下忽略路径大小写；`contains`、`regex` 以及会话 ID 的所有规则按原样字符串比较。正文支持 `{{model}}` 与 `{{cwd}}` 变量，其余未注册的 `{{...}}` 会在注入前自动消毒以防组装报错。
+
+### 注入模式与独占预设
+
+| 注入方式 | 生效结果 |
+|---|---|
+| **追加（`append`，默认）** | 保留 DSH 宿主身份句，在其后附加当前人设正文 |
+| **替换（`replace`）** | 移除 DSH 宿主身份句与部署默认前缀，仅保留当前人设（自动保护其他预设在自身作用域声明的身份提示） |
+
+当会话使用声明了 `complete: true` 的独占提示词预设（如聊天模式）时，插件会在预设分段注册阶段将其与命中人设直接合并（追加接在原文后，替换则整段替换），确保界面预览、会话记录 `system/message` 与模型请求三处一致。更多内部实现见 [docs/architecture.md](./docs/architecture.md)。
+
+## 快速开始
+
+### 环境要求
+
+- Node.js `^22.19.0 || >=24.0.0`
+- DeepSeek Harness（DSH）`>=0.2.0-rc.2 <0.5.0-0`（当前 `0.4.0` 已在 DSH `0.4.0-rc.1` 上验证通过）
+
+### 安装、升级与卸载
 
 ```bash
+# 安装到 web profile（建议显式指定确切版本号）
 dsh plugin --profile web add dsh-agent-persona@0.4.0
+
+# 升级到指定版本
+dsh plugin --profile web add dsh-agent-persona@<版本号>
+
+# 卸载（已保存的人设文件与版本历史会保留在原处）
+dsh plugin --profile web remove dsh-agent-persona
 ```
 
-装完设置左栏会多出 **Agent 人设**；`~/.dsh/dsh-agent-persona/state.json` 里也有加载心跳，写明了加载的文件、版本、人设存哪、一共几条。
+> [!IMPORTANT]
+> 命令行安装时请显式传入具体版本号（例如 `@0.4.0`）。当 profile 启用了 pnpm 的 `minimumReleaseAge` 策略时，传入 `@latest` 可能跳过刚发布的新版本并装回旧版。如需确认最新版本可执行 `npm view dsh-agent-persona@latest version`，或直接运行仓库自带的安装脚本自动解析最新版本：
+> - macOS / Linux：`bash scripts/install.sh`（支持自定义 profile：`bash scripts/install.sh <profile>`，本地源码开发：`bash scripts/install.sh web .`）
+> - Windows：`pwsh -File scripts/install.ps1`
 
-命令里的版本号换成你要的版本即可。**不要写 `@latest`**：profile 的 pnpm 启用了供应环节年龄限制（`minimumReleaseAge`）时，刚刚发布的版本会被跳过，`@latest` 装到上一版（实测：写明精确版本号 `@0.4.0` 才会把它加进 `minimumReleaseAgeExclude` 并装上）。拿不准最新版本号时先查：`npm view dsh-agent-persona@latest version`。
+新安装后运行中的宿主会自动挂载；升级后若设置页标题旁的版本号未变化，可在 **插件 → dsh-agent-persona** 切换一次启用开关，或重启一次 `dsh web`（由 systemd 托管时请使用 `sudo systemctl restart <服务名>`）。确认加载状态可查看心跳文件：
 
-新装的行会被运行中的宿主直接挂上；升级后如果设置页标题旁的版本号没变，在 **插件 → dsh-agent-persona** 里把该行的启用开关点一次（会触发一次 profile 重组合），或**重启一次 `dsh web`**。宿主由 systemd 之类的服务托管时，用 `sudo systemctl restart <你的服务名>` 重启，别自己 kill 掉进程再手起。
+```bash
+cat ~/.dsh/dsh-agent-persona/state.json
+```
 
-升级给确切版本：`dsh plugin --profile web add dsh-agent-persona@<版本号>`；卸载：`dsh plugin --profile web remove dsh-agent-persona`。人设文件不会跟着删，也不会被覆盖。仓库里另有本地安装脚本：`bash scripts/install.sh`（Windows 用 `scripts/install.ps1`），脚本会先用 `npm view` 解析出 `latest` 的实际版本号再传给 pnpm，避开上面那个坑；也可显式传入版本或本地源码路径。
+## 界面与功能演示
 
-## 三分钟上手
+### 界面入口一览
 
-![新建人设并添加适用范围](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/settings-list.gif)
-
-打开 **设置 → Agent 人设**，点 **新建人设**，然后在「适用范围」里一行一行加位置：先选 **工作区目录** 或 **某个会话**，再从下拉框里挑具体目标。下拉框的数据来自 DSH 自己的工作区与会话列表，显示标题和「几分钟前」，不用记 session id；想用前缀、包含或正则，选 **自己输入…**。
-
-写完正文、打开启用开关、保存。有两点值得先知道：
-
-- 新建出来的人设默认**停用**，所以多建一条不会影响任何现有会话；
-- 一个位置只能归一条人设。把某个工作区配给新的人设时，原来占着它的那条会自动失去它，保存时会告诉你是从谁那里转来的。
-
-## 界面入口
-
-| 入口 | 位置 | 用来做什么 |
+| 入口 | 位置 | 主要用途 |
 |---|---|---|
-| **设置页** | 设置 → Agent 人设 | 新建、编辑、删除、复制、排序人设；写正文、Markdown 预览、让 AI 改一版。标题旁有 GitHub / npm 链接和当前安装版本 |
-| **对话页「人设」** | 对话页顶部的 **人设** 标签 | 看这条会话命中了谁、实际发出去的 system prompt，也能就地管理全部人设 |
-| **右侧栏卡片** | dsh-better-sidebar 的右侧栏 | 把同一个「人设」页面挂进右边栏（需要装该插件） |
-| **插件详情页** | Web GUI → 插件 → dsh-agent-persona | 6 个偏好开关、插件图标与显示名 |
+| **设置页** | 设置 → Agent 人设 | 完整人设管理：新建、编辑、拖拽排序、复制、删除、Markdown 预览、AI 调优、导入导出与版本历史 |
+| **对话页标签** | 对话页顶部 **人设** 标签 | 查看当前会话命中的人设、规则依据与真实发送的 system prompt，支持就地管理与只读会话记录弹窗 |
+| **右侧栏卡片** | `dsh-better-sidebar` 右侧栏 | 在右侧栏常驻同一套人设与提示词视图（安装该侧边栏插件后自动出现对应开关） |
+| **插件详情页** | 插件 → `dsh-agent-persona` | 展示图标、版本与 6 项「界面与功能」开关；隐藏设置左栏入口后可由此重新开启 |
 
-### 插件详情页里的配置
+### 创建人设与配置范围
 
-![插件详情页的界面与功能开关](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/plugin-detail-config.gif)
+打开 **设置 → Agent 人设**，点击 **新建人设**，在适用范围中直接从下拉框选择 DSH 现有的工作区目录（包含 DSH 0.4.0 多目录工作区的主目录与附加目录）或具体会话（按时间倒序显示标题与相对时间），也可以选择 **自己输入…** 配置前缀、包含或正则规则。新建人设默认停用；同一精确位置仅归属一条人设，重新指派时会自动从原人设转出并在提示中说明。
 
-插件详情页多了「界面与功能」区块，副标题说明它决定插件在 DSH 里出现在哪、编辑时有哪些保护；人设内容仍在「设置 → Agent 人设」里编辑，关掉左栏入口后这个页面就是回来的路。6 个开关集中在这里，设置页里也保留了同一组，两处写的是同一份 `prefs`，改哪边都会同步；每次拨动立刻保存，没有「保存」按钮。
+![新建人设并添加适用范围](docs/images/settings-list.gif)
 
-关掉「在设置左栏显示「Agent 人设」」只是从设置导航里隐藏，插件详情页仍在，可以继续改人设、随时开回来。插件列表里中文名是「Agent 人设」、英文名是「Agent Persona」，说明文字来自 `locale/`，图标是包根的 `icon.svg`，不跟随主题色。
+### 展开编辑、AI 调优与导入导出
 
-![插件详情页头部：Agent 人设图标、版本号与中文描述](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/plugin-detail-icon.png)
+展开卡片可修改名称、默认人设开关、注入方式与正文，支持 Markdown 实时预览以及让 DSH 当前模型生成润色、扩写、精简或起草建议（点击 **采用** 或 **追加** 后才进入编辑框）。同页支持 JSON 导出与拖拽/粘贴实时预览导入，导入条目一律以新建且停用状态写入，不会覆盖现有默认人设。
 
-## 人设列表与编辑
+![展开编辑人设](docs/images/settings-editor.gif)
 
-列表按优先级从上到下排列，卡片上能看到启用状态、默认人设标记、用在了哪些工作区与会话、正文长度和规则数。`⋯` 菜单里可以上移、下移、复制、删除。折叠状态下如果一条人设**一个位置都没加**，会写着「未设置位置：不生效，该会话仍用 DSH 自带的 prompt」——那是草稿，不是兜底。想让它兜底，打开卡片里的 **默认人设** 开关，同一时刻只允许一条。
+### 版本历史与对比恢复
 
-![展开编辑人设](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/settings-editor.gif)
+开启 **保存人设版本历史** 后，每次保存正文都会向 `personas.history.json` 追加一条链式 diff 记录。点击编辑器底部的 **版本历史** 可逐条查看增删对比、一键恢复任意版本或删除指定历史节点（恢复本身也会记作一条新版本，方便回退）。
 
-展开卡片后可以改名称、默认人设、注入方式和正文。正文支持 Markdown 预览，也能让 DSH 当前设置的模型改一版；AI 只产出建议稿，点「采用」或「追加」才进编辑框，再保存才落盘。导入导出也在这一页：导出是一份 JSON 文件（同时复制到剪贴板）；导入可以选文件或直接粘贴，边输入边预览每条人设的字数与规则数，再以「一律新建、一律停用」的方式写进去，不会顶掉默认人设。
+![版本历史对比与恢复](docs/images/versions.gif)
 
-## 版本历史（可选）
+### 对话页「人设」标签与右侧栏卡片
 
-![版本历史：打开、选旧版本、恢复](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/versions.gif)
+在任意会话顶部打开 **人设** 标签，可在 **人设 / 提示词 / 管理** 三个面板间无缝切换：**提示词** 面板展示该会话最新记录的真实 system prompt，每轮对话结束会自动刷新且不覆盖打开中的编辑草稿；配合 `dsh-better-sidebar` 还可将同一套面板常驻于右侧栏。
 
-打开 **保存版本历史** 后，每次保存正文都会在 `personas.history.json` 里记一条 diff。编辑器底部的 **版本历史** 按钮打开对比窗口：
+![对话页人设、提示词与管理视图](docs/images/view-persona.gif)
 
-- **只记正文**：改名称、启用状态、适用范围不产生版本；
-- **存的是 diff**：相同行只记行数，只有真正改动的行保留原文；
-- **恢复与删除**：任意一条都能恢复；恢复本身也记一版，恢复错了还能回滚。删除一条后，后面的版本会按新的前一条重算 diff，链不会断；
-- **同文去重**：正文的 sha256 前 16 位相同就不新增版本，撤销、恢复后再保存、导入同一份正文都会命中；
-- 关掉开关只是停止记录，已有历史仍可查看和恢复。
+<details>
+<summary>查看更多界面截图：插件详情页配置、插件头部与右侧栏卡片</summary>
 
-## 对话页的「人设」标签
+![插件详情页的界面与功能开关](docs/images/plugin-detail-config.gif)
 
-![会话视图：人设、提示词、管理](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/view-persona.gif)
+![插件详情页头部：图标、版本与中文描述](docs/images/plugin-detail-icon.png)
 
-选中一条会话后，顶部有 **人设 / 提示词 / 管理** 三个面板：
+![右侧栏中的 Agent 人设卡片](docs/images/sidebar-card.png)
 
-- **人设**：命中了哪条人设、依据是哪几条规则、正文渲染结果，以及就地编辑器；
-- **提示词**：这条会话**实际发出去的** system prompt，可切换渲染/源码、复制、刷新。一轮对话结束时它会自己重新读一次，不用手动点刷新；如果你正开着编辑框，它不会把你的改动冲掉；
-- **管理**：和设置页同一套卡片，就地新建、启用、编辑、排序、复制、删除。
+</details>
 
-旁边的只读会话记录弹窗只显示你真正敲进去的内容，插件注入的「看起来像用户消息」的内容会折叠成一行提示；长消息可单条展开，也能跳到最新。
+## 配置与数据安全
 
-## 右侧栏卡片
+### 6 项界面与功能开关
 
-![右侧栏里的「Agent 人设」卡片：人设/提示词/管理切换、刷新按钮和当前命中的人设正文](https://raw.githubusercontent.com/Awoodwhale/dsh-agent-persona/main/docs/images/sidebar-card.png)
+开关配置统一保存在人设文件的 `prefs` 字段中，设置页与插件详情页共用同一份存储，拨动即保存并同步生效：
 
-装了 **dsh-better-sidebar** 之后，同一个「人设」页面可以挂进右侧栏。没装该插件时，「注册到 dsh-better-sidebar」这个开关不会出现，其余功能不受影响。
+| 开关 | 默认值 | 说明 | 生效时机 |
+|---|---|---|---|
+| 在设置左栏显示「Agent 人设」 | 开 | 控制设置导航中是否显示入口；关闭后可在插件详情页重新打开 | 立即 |
+| 在对话页显示「人设」标签 | 开 | 控制对话页顶部是否注册「人设」标签 | 立即 |
+| 注册到 `dsh-better-sidebar` | 开 | 控制是否挂载到右侧栏；未安装该插件时自动隐藏开关 | 立即 |
+| 编辑后自动保存 | 关 | 停止输入约 1 秒后自动保存编辑区（切换范围行时跳过自动保存） | 立即 |
+| 保存人设版本历史 | 关 | 每次正文保存记录一条链式 diff；关闭后已有历史仍可查看与恢复 | 立即 |
+| 禁止模型改写人设文件 | 开 | 注册全局 `tools.guard` 拦截模型写入或删除人设与历史文件 | 对下一次工具调用生效 |
 
-## 6 个偏好开关
+### 存储目录与独立配置
 
-| 开关 | 默认 | 作用 | 在哪里改 | 生效时机 |
-|---|---|---|---|---|
-| 在设置左栏显示「Agent 人设」 | 开 | 设置左侧导航里是否出现这个页面；关掉后从「插件 → dsh-agent-persona」进来 | 设置页或插件详情页 | 立即 |
-| 在对话页显示「人设」标签 | 开 | 是否注册对话页顶部的「人设」标签 | 设置页或插件详情页 | 立即（运行时注册/注销） |
-| 注册到 dsh-better-sidebar | 开 | 是否把人设页注册进右侧栏；没装该插件时这一项不出现 | 设置页或插件详情页 | 立即 |
-| 编辑后自动保存 | 关 | 停手约 1 秒自动保存编辑区 | 设置页或插件详情页 | 立即；切换适用范围行时不自动保存，避免存下半截选择 |
-| 保存人设版本历史 | 关 | 每次保存正文记一条可重放的 diff | 设置页或插件详情页 | 立即；关掉后不再记新版本，旧历史仍可查看 |
-| 禁止模型改写人设文件 | 开 | 拒绝会写到人设存储的工具调用（读取、grep 不受影响） | 设置页或插件详情页 | 对下一次工具调用生效 |
+默认采用全局共享存储，所有 profile 共用 `$DSH_HOME/dsh-agent-persona/` 下的三个文件：
 
-偏好存在人设文件的 `prefs` 字段里，不是浏览器，所以它和数据的可见范围一致；浏览器只留一份镜像，用来决定加载时要不要注册视图。
+- `personas.json`：人设与界面开关主文件（`0600` 权限，原子写入）。
+- `personas.history.json`：版本历史文件（开启历史开关后创建）。
+- `state.json`：每次加载时重写的加载心跳。
 
-## 匹配与优先级
-
-每次组装 system prompt 时：
-
-1. 停用的人设跳过；
-2. 任意一行命中就成为候选，按具体度比较：会话 id（3 分）> 工作区（1 分），精确 > 前缀/包含/正则；
-3. 具体度相同，取列表里靠上的那条；
-4. 一个位置都没加的人设不参与匹配（草稿态），除非标了默认人设；
-5. 谁都没命中，有默认人设就用它，没有就不注入；
-6. 赢家的正文为空，等于「这里明确不要人设」，不注入任何东西。
-
-四种匹配里只有 `完全一致` 会把路径归一化（`/a/project/` 和 `/a/project` 算同一个）；`开头是`、`包含`、`正则匹配` 拿你写的字符串原样比较。值空着、正则写错、会话没有对应字段，都算不匹配，不会报错。细节见 [docs/architecture.md](./docs/architecture.md)。
-
-### 注入方式：追加还是替换
-
-| 方式 | 效果 |
-|---|---|
-| **追加**（默认） | 保留 DSH 自带的身份句，人设接在它后面 |
-| **替换** | 去掉 DSH 自带的身份句和部署自己写的 persona 段，只用这条人设 |
-
-「替换」只动部署自己写的那段。如果某个 Agent 预设在自己的作用域里写了 persona，插件不会覆盖它——别人的身份提示优先。
-
-正文里可以用 `{{model}}` 和 `{{cwd}}`，渲染时替换成当前值；其它 `{{...}}` 会被去掉，不会让整个组装报错。
-
-还有一种情况得说清楚：有些 Agent 预设的人设段会声明 `complete: true`，意思是「这一节就是完整提示词」。
-DSH 组装到最后会把别的 section 全扔掉，插件写的那节也一样，所以这种预设下人设看起来配好了、实际没发出去。
-现在插件会在组装结束后检查一遍：要是只剩预设那一段、人设没进去，就把它补进去——追加接在后面，替换则
-整段换成这条人设。换句话说，遇到这种预设时上面「别人的身份提示优先」就不作数了，那段提示词是唯一的位子。
-
-## 数据与安全
-
-```
-~/.dsh/dsh-agent-persona/
-├── personas.json          # 人设 + 偏好，权限 600，原子写入
-├── personas.history.json  # 版本历史（开关打开后才出现）
-└── state.json             # 加载心跳，每次加载时重写
-```
-
-默认是**全局一份**，同一台机器上的多个 profile 共用。要让某个 profile 独立，在它的 `cordis.patch.yml` 里覆盖 `storePath`：
+如需为某个 profile 单独指定存储路径或覆盖 AI 调优模型，可在该 profile 的 `cordis.patch.yml` 中配置：
 
 ```yaml
 - id: agent-persona
   config:
     storePath: /Users/you/.dsh/profiles/<profile>/personas.json
+    tuneProvider: ""
+    tuneModel: ""
 ```
 
-当前生效的文件路径始终显示在「Agent 人设」页的 meta 行上（`保存在 …`）。配置项还有 `tuneProvider` / `tuneModel`，留空就用 DSH 当前设置的模型。
+### 安全边界与异常备份
 
-安全这块说清楚：**人设是行为约束，不是安全边界**。它约束模型怎么说，不阻止模型用工具。插件注册了一个全局 `tools.guard`，按能力判断这次调用会不会写到 `personas.json`、它的历史文件或备份副本——参数里的路径、shell 命令的重定向目标和写入型命令、补丁正文里的目标都算。但在 `danger-full-access` 权限下仍能绕过：改插件代码、运行时拼接的路径、`$VAR` 展开、别名包装，静态判定都看不见。要更结实得在机器层面做，比如 `chflags uchg <人设文件>`，或者把 DSH 跑在受限沙箱里。
+- 当已存在的 `personas.json` 无法读取或解析时，页面会明确提示异常原因，并在下一次写入前先将原文件备份为 `personas.json.bak-<时间戳>`（备份失败则中止写入）。
+- 内置 `tools.guard` 按写入能力检查工具参数路径、shell 写入命令与重定向目标以及 `apply_patch` 补丁目标，放行只读操作；该守卫属于应用层行为约束，更高强度保护建议配合操作系统只读属性（如 macOS 的 `chflags uchg`）或受限沙箱环境。人设文件为明文保存，请勿在正文中存放密钥。
 
-文件存在但读不出来时，页面会说明原因，并在第一次保存前把原文件备份成 `personas.json.bak-<时间戳>`；备份失败就不写入。
+### 兼容性矩阵
 
-## 兼容性
+`package.json` 的 `engines.dsh` 声明为 `>=0.2.0-rc.2 <0.5.0-0`，以下版本均已验证通过：
 
-当前 `package.json` 的 `dsh.compatibility` 声明为这些版本，`engines.dsh` 同样限定 `>=0.2.0-rc.2 <0.5.0-0`：
-
-| DSH 版本 | 说明 |
+| DSH 版本 | 适配状态与说明 |
 |---|---|
 | `0.2.0-rc.2` | 支持的最早版本 |
-| `0.2.1-rc.2` | 实测通过 |
-| `0.2.2-rc.1` | 实测通过（0.2.x 分支的最后一版适配） |
-| `0.3.0-rc.2` | 实测通过（React 19 客户端、`system-prompt/assemble` 的 session 组装上下文、独占提示词预设） |
-| `0.4.0-rc.1` | 本版实测通过（当前发布目标；工作区多目录环境、`Volatile` 配置、`remote:` 关联服务键名） |
+| `0.2.1-rc.2` / `0.2.2-rc.1` | 0.2.x 分支验证通过 |
+| `0.3.0-rc.2` | 验证通过（React 19 客户端、session 组装上下文、独占提示词预设桥接） |
+| `0.4.0-rc.1` | 当前发布目标验证通过（多目录工作区环境、`Volatile` 配置、`ctx.llm` 模型枚举、`remote:` 服务键名） |
 
-这张表只表示「我们在这些版本上跑过」，不是对更早或更新版本的兼容承诺。
+## 配套插件推荐
 
-## 几句实话
+<p align="center">
+  <img src="docs/images/showcase/ecosystem.png" alt="DeepSeek Harness 插件协同搭配：dsh-agent-persona 与 dsh-skill-mcp-manager" width="100%" />
+</p>
 
-- **只取第一条命中**，不拼接；规则是线性扫描，几十条没问题，几百条该重新设计。
-- 一个 profile 里只装一次。同一个进程里挂两个同 id 的行，组合会起不来。
-- 规则里的工作区路径按字符串比对，别依赖大小写或软链接的等价性（`完全一致` 会归一化路径，另外三种不会）。
-- 仓库测试覆盖单元测试与源码审计，界面行为以浏览器实测为准。
-- 人设文件里存的是明文，别把密钥写进正文。
+这两款插件专为 DeepSeek Harness 协同设计，职责清晰互补、配置互不冲突：
 
-## 开发
+| 您的需求 | 推荐插件 | 核心解决的问题 |
+|---|---|---|
+| 管理 AI 身份、说话风格与工作区行为规范 | **[dsh-agent-persona](https://github.com/Awoodwhale/dsh-agent-persona)**（本项目） | 按工作区与会话分发系统提示词人设，支持版本历史与 AI 调优 |
+| 管理本地 Skill 目录与 MCP Server 启停 | **[dsh-skill-mcp-manager](https://github.com/Awoodwhale/dsh-skill-mcp-manager)** | 在全局、项目、会话三层控制模型可见的 15 类工具技能目录与 MCP 连接，并提供输入框单回合临时开关 |
 
-源码是 TypeScript，`lib/` 是构建产物（不进 git）：`src/index.ts` 是 host 半边（存储、匹配、system-prompt section、远程服务），`src/client.ts` 是 client 半边（设置页、对话页视图、侧边栏卡片），`src/endpoints.ts` 是远程方法的单一来源。目录结构见 [docs/architecture.md](./docs/architecture.md)。
+如果希望同时管理「AI 的人设规范」与「AI 的技能和 MCP 工具」，推荐在同一个 profile 中一并安装：
+
+```bash
+dsh plugin --profile web add dsh-agent-persona@0.4.0
+dsh plugin --profile web add @awoodwhale/dsh-skill-mcp-manager@0.3.0
+```
+
+## 本地开发与验证
 
 ```bash
 npm install
-npm run build        # generate:remote → tsc → esbuild（产出 lib/）
-npm run typecheck    # 两个 tsconfig
-npm test             # 单元测试 + 源码审计 + 生成产物漂移校验
+npm run build        # generate:remote -> tsc -> esbuild（产出 lib/）
+npm run typecheck    # 校验两份 TypeScript 配置
+npm test             # 运行宿主测试、客户端源码审计与生成产物一致校验
 ```
 
-改完代码怎么生效、开发接线怎么配，见 [docs/development.md](./docs/development.md)。
+详细架构解析与本地开发调试指引见 [docs/architecture.md](./docs/architecture.md) 与 [docs/development.md](./docs/development.md)。
 
-## 许可
+## 开源协议
 
-Apache-2.0，见 [LICENSE](./LICENSE)。
+基于 [Apache License 2.0](./LICENSE) 开源。
